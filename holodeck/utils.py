@@ -490,11 +490,11 @@ def get_scatter_weights(uniform_cents, dist):
 
 
 def _scatter_with_weights(dens, weights, axis=0):
-    # Perform the convolution
+    """Redistribute `dens` along `axis` only: ``new[..k..] = sum_j dens[..j..] * weights[j, k]``."""
     dens = np.moveaxis(dens, axis, 0)
-    dens_new = np.einsum("j...,jk...", dens, weights)
+    # Explicit output: in implicit mode einsum puts `k` last, which transposes N-D results
+    dens_new = np.einsum("j...,jk->k...", dens, weights)
     dens_new = np.moveaxis(dens_new, 0, axis)
-    dens = np.moveaxis(dens, 0, axis)
     return dens_new
 
 
