@@ -1422,6 +1422,10 @@ def add_scatter_to_masses(mtot, mrat, dens, scatter, refine=4, log=None):
           account for scatter.
     * (3) The new density distribution is interpolated back to the original (mtot, mrat) grid.
 
+    Binaries have m1 >= m2. Before step (2), the m2 > m1 half of the (m1, m2) grid is set to zero (interpolation
+    would otherwise fill it with copies of the q ~ 1 values). After step (2), binaries scattered to m2 > m1 are
+    relabelled, i.e. that half is folded back onto m1 > m2. Grid points at q = 1 count half before and double after.
+
     Parameters
     ----------
     mtot : (M,) ndarray
@@ -1473,6 +1477,10 @@ def add_scatter_to_masses(mtot, mrat, dens, scatter, refine=4, log=None):
     m1m2_on_mtmr_grid = tuple([np.log10(mm) for mm in m1m2_on_mtmr_grid])
 
     m1m2_grid = np.meshgrid(mgrid_log10, mgrid_log10, indexing='ij')
+    # binaries have m1 >= m2: the half of the grid with m2 > m1 is outside the domain, and grid points on the
+    # diagonal (q = 1) lie half inside it
+    upper = (m1m2_grid[1] > m1m2_grid[0])
+    diagonal = (m1m2_grid[1] == m1m2_grid[0])
 
     # Interpolate from irregular m1m2 space (based on mtmr space), into regular m1m2 grid
     numz = np.shape(dens)[2]
@@ -1507,9 +1515,18 @@ def add_scatter_to_masses(mtot, mrat, dens, scatter, refine=4, log=None):
                 log.exception(err)
                 raise ValueError(err)
 
+        # Remove the density that interpolation and extrapolation put at m2 > m1, and count the q = 1 points half
+        m1m2_dens[upper] = 0.0
+        m1m2_dens[diagonal] *= 0.5
+
         # Introduce scatter along both the 0th (primary) and 1th (secondary) axes
         m1m2_dens = utils._scatter_with_weights(m1m2_dens, weights, axis=0)
         m1m2_dens = utils._scatter_with_weights(m1m2_dens, weights, axis=1)
+
+        # Binaries scattered to m2 > m1 are relabelled (m1 <-> m2): fold that half onto m1 > m2; the q = 1 points
+        # receive both halves
+        m1m2_dens = np.where(upper, 0.0, m1m2_dens + np.where(upper.T, m1m2_dens.T, 0.0))
+        m1m2_dens[diagonal] *= 2.0
 
         # Interpolate result back to mtmr grid
         interp = sp.interpolate.RegularGridInterpolator((mgrid_log10, mgrid_log10), m1m2_dens)
