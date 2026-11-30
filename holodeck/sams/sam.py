@@ -1428,8 +1428,12 @@ def add_scatter_to_masses(mtot, mrat, dens, scatter, refine=4, log=None):
         Total masses in grams.
     mrat : (Q,) ndarray
         Mass ratios.
-    dens : (M, Q) ndarray
-        Density of binaries over the given mtot and mrat domain.
+    dens : (M, Q, Z) ndarray
+        Density of binaries over the given mtot and mrat domain, per unit log10(mtot) and per unit mrat,
+        i.e. ``d^2 n / [dlog10(M) dq]`` at each redshift (the measure of ``static_binary_density``).
+        The convolution in step (2) acts on the density per ``dlog10(m1) dlog10(m2)``, so the input is
+        multiplied by the Jacobian ``|d(log10 M, q) / d(log10 m1, log10 m2)| = q ln10`` first and divided
+        by it at the end (the factor ``ln10`` cancels).
     scatter : float
         Amount of scatter in the M-MBulge relationship, in dex (i.e. over log10 of masses).
     refine : int,
@@ -1477,7 +1481,8 @@ def add_scatter_to_masses(mtot, mrat, dens, scatter, refine=4, log=None):
     for ii in range(numz):
         dist = sp.stats.norm(loc=0.0, scale=scatter[ii])
         weights = utils._get_rolled_weights(mgrid_log10, dist)
-        dens_redz = dens[:, :, ii]
+        # convert d^2n/[dlog10(M) dq] to the density per dlog10(m1) dlog10(m2), up to the constant ln10
+        dens_redz = dens[:, :, ii] * mrat[np.newaxis, :]
         if dlay is None:
             points = m1m2_on_mtmr_grid
         else:
@@ -1509,7 +1514,8 @@ def add_scatter_to_masses(mtot, mrat, dens, scatter, refine=4, log=None):
         # Interpolate result back to mtmr grid
         interp = sp.interpolate.RegularGridInterpolator((mgrid_log10, mgrid_log10), m1m2_dens)
         m1m2_dens = interp(m1m2_on_mtmr_grid, method='linear').reshape(m1.shape)
-        output[:, :, ii] = m1m2_dens[...]
+        # convert back to d^2n/[dlog10(M) dq]
+        output[:, :, ii] = m1m2_dens / mrat[np.newaxis, :]
 
     return output
 
