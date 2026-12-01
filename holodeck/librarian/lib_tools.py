@@ -1189,6 +1189,19 @@ def run_model(
         data["gwb_mtot_redz_final"] = gwb_mtot_redz_final
         data["num_mtot_redz_final"] = num_mtot_redz_final
 
+    # galaxy mergers that stall
+    # set to -inf so they can't contribute to GWB; this only matters for the 'legacy' method,
+    # since 'weighted' gives -1 and -inf corners zero weight alike
+    redz_gwb = np.where(use_redz < 0.0, -np.inf, use_redz) if gwb_flag else None
+
+    # PERF: the strain grid h_s^2 f/df is identical for the singles and the GWB calculations when the
+    # 'weighted' redshift-centering method is used (stalled corners get zero weight whether they are -1
+    # or -inf), so compute it once.  Other methods keep the previous, separate calculations.
+    h2fdf = None
+    if (gwb_flag and (singles_flag or params_flag)
+            and (holo.gravwaves.REDZ_CENTERS_METHOD == 'weighted')):
+        h2fdf = holo.gravwaves.char_strain_sq_from_bin_edges_redz(edges, redz_gwb, dnum=diff_num)
+
     # calculate single sources and/or binary parameters
     if singles_flag or params_flag:
         nloudest = nloudest if singles_flag else 1
@@ -1201,6 +1214,7 @@ def run_model(
             loudest=nloudest,
             params=params_flag,
             dnum=diff_num,
+            h2fdf=h2fdf,
         )
         if params_flag:
             hc_ss, hc_bg, sspar, bgpar = vals
@@ -1214,12 +1228,10 @@ def run_model(
             data["hc_bg"] = hc_bg
 
     if gwb_flag:
-        # galaxy mergers that stall
-        # set to -inf so they can't contribute to GWB; this only matters for the 'legacy' method,
-        # since 'weighted' gives -1 and -inf corners zero weight alike
-        redz_gwb = np.where(use_redz < 0.0, -np.inf, use_redz)
-        gwb = holo.gravwaves._gws_from_number_grid_integrated_redz(edges, redz_gwb, number, nreals, dnum=diff_num)
-        del redz_gwb
+        gwb = holo.gravwaves._gws_from_number_grid_integrated_redz(
+            edges, redz_gwb, number, nreals, dnum=diff_num, hc2=h2fdf,
+        )
+        del redz_gwb, h2fdf
         data["gwb"] = gwb
 
     return data
