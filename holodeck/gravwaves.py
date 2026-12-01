@@ -475,6 +475,21 @@ def sampled_gws_from_sam(sam, fobs_gw, hard=hardening.Hard_GW, **kwargs):
     return gff, gwf, gwb
 
 
+def _compress_empty_cells(number, *arrays):
+    """Drop (M, Q, Z) cells whose expected number is zero at every frequency.
+
+    Poisson(0) == 0, so removing these cells does not change the distribution of any realization;
+    it only skips random draws (typically ~45% of all cells for NG20 models).  Returned arrays have
+    shape (N, 1, 1, F) so they can be passed directly to the 4D cython routines.
+
+    """
+    keep = np.any(number > 0.0, axis=-1)
+    out = [np.ascontiguousarray(number[keep])[:, np.newaxis, np.newaxis, :]]
+    for arr in arrays:
+        out.append(np.ascontiguousarray(arr[keep])[:, np.newaxis, np.newaxis, :])
+    return out
+
+
 def _gws_from_number_grid_integrated_redz(edges, redz, number, realize, sum=True, dnum=None, redz_method=None,
                                           hc2=None):
     """
@@ -535,8 +550,9 @@ def _gws_from_number_grid_integrated_redz(edges, redz, number, realize, sum=True
     elif utils.isinteger(realize):
         if sum:
             import holodeck.cyutils   # noqa
-            # This function reate
-            hc2 = holo.cyutils.sam_poisson_gwb(number, hc2, realize)
+            # PERF: skip cells with zero expected number at all frequencies (exact; see `_compress_empty_cells`)
+            num_c, hc2_c = _compress_empty_cells(number, hc2)
+            hc2 = holo.cyutils.sam_poisson_gwb(num_c, hc2_c, realize)
 
         else:
             log.warning(f"`sum`={sum} :: this requires a large amount of memory!")

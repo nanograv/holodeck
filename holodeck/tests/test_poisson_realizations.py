@@ -42,3 +42,10 @@ def test_strain_grid_same_for_minus_one_and_minus_inf():
     b = gravwaves.char_strain_sq_from_bin_edges_redz(edges, np.where(stalled, -np.inf, redz), dnum=dnum,
                                                      redz_method='weighted')
     assert np.array_equal(a, b)
+
+
+def test_gwb_realizations_mean():
+    num, hc2 = _problem()
+    edges = None   # unused when `hc2` is given
+    hc = gravwaves._gws_from_number_grid_integrated_redz(edges, None, num, NREALS, hc2=hc2)
+    _check_mean(hc**2, num, hc2)
