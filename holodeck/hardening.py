@@ -1957,7 +1957,7 @@ class FixedOuterTime_InnerPL_SAM(_Hardening):
                 raise ValueError(err)
             else:
                 # additional check on dadt_vals
-                if np.any(np.abs(dadt_vals)) > _DADT_SPEED_LIMIT:
+                if np.any(np.abs(dadt_vals) > _DADT_SPEED_LIMIT):
                     err = ("Hardening model exceeds dadt speed limit despite passing "
                            "`self._params_allowed` check! Something has gone wrong.")
                     log.error(err)
