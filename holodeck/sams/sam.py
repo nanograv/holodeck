@@ -1542,8 +1542,10 @@ def add_scatter_to_masses(mtot, mrat, dens, scatter, refine=4, log=None):
                 log.exception(err)
                 raise ValueError(err)
 
-        # (z, G, G): axis-1 is primary (m1), axis-2 is secondary (m2)
-        m1m2_dens = np.moveaxis(m1m2_dens.reshape(ngrid, ngrid, -1), -1, 0)
+        # (z, G, G): axis-1 is primary (m1), axis-2 is secondary (m2).
+        # Made contiguous so each z-slice is a C-ordered matrix: numpy < 2.3 does not use BLAS for strided
+        # matmul inputs and is ~30-100x slower on them.
+        m1m2_dens = np.ascontiguousarray(np.moveaxis(m1m2_dens.reshape(ngrid, ngrid, -1), -1, 0))
 
         # Introduce scatter along both the primary and secondary axes:
         #     new[k1, k2] = sum_{j1, j2} W[j1, k1] dens[j1, j2] W[j2, k2]  =  (W^T @ dens @ W)[k1, k2]
