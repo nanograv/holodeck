@@ -559,7 +559,7 @@ def scatter_redistribute_densities(cents, dens, dist=None, scatter=None, axis=0)
         raise ValueError(err)
 
     weights = _get_rolled_weights(log_cents, dist)
-    dens_new = _scatter_with_weights(dens, weights, axis=0)
+    dens_new = _scatter_with_weights(dens, weights, axis=axis)
     return dens_new
 
 
