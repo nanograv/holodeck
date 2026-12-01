@@ -38,6 +38,7 @@ References
 from __future__ import annotations
 
 import abc
+from copy import copy
 import json
 import os
 # from typing import Union, TypeVar  # , Callable, Iterator
