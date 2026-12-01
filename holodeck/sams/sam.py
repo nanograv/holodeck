@@ -41,6 +41,8 @@ from datetime import datetime
 import numpy as np
 import scipy as sp
 import scipy.interpolate  # noqa
+import scipy.spatial  # noqa
+import scipy.stats  # noqa
 
 import kalepy as kale
 
@@ -1495,29 +1497,44 @@ def add_scatter_to_masses(mtot, mrat, dens, scatter, refine=4, log=None):
 
     # Interpolate from irregular m1m2 space (based on mtmr space), into regular m1m2 grid
     numz = np.shape(dens)[2]
-    dlay = None
-    
-    for ii in range(numz):
-        dist = sp.stats.norm(loc=0.0, scale=scatter[ii])
-        weights = utils._get_rolled_weights(mgrid_log10, dist)
-        dens_redz = dens[:, :, ii]
-        if dlay is None:
-            points = m1m2_on_mtmr_grid
-        else:
-            points = dlay
-        interp = sp.interpolate.CloughTocher2DInterpolator(points, dens_redz.flatten())
-        m1m2_dens = interp(tuple(m1m2_grid))
-        if dlay is None:
-            dlay = interp.tri
+    ngrid = mgrid_log10.size
+    points = np.column_stack(m1m2_on_mtmr_grid)                      # (M*Q, 2)
+    xi = np.column_stack([gg.ravel() for gg in m1m2_grid])           # (G*G, 2)
+    scatter = np.broadcast_to(np.asarray(scatter, dtype=float), (numz,))
 
-        # Fill in problematic values with zeroth-order interpolant
+    # PERF: geometry is identical for every redshift, so build it once:
+    #   * one Delaunay triangulation (shared by all CloughTocher interpolants),
+    #   * one nearest-neighbour lookup for every regular-grid point (used only where needed),
+    #   * one back-interpolation (RegularGridInterpolator accepts trailing value dimensions).
+    tri = sp.spatial.Delaunay(points)
+    _, nn_idx = sp.spatial.cKDTree(points).query(xi)
+    vals_all = dens.reshape(-1, numz)                                # (M*Q, Z)
+
+    # Scatter weights depend only on the scatter value; reuse them when the scatter is z-independent
+    weights_cache = {}
+
+    def _weights(sig):
+        key = float(sig)
+        if key not in weights_cache:
+            weights_cache[key] = utils._get_rolled_weights(mgrid_log10, sp.stats.norm(loc=0.0, scale=key))
+        return weights_cache[key]
+
+    # Process redshifts in chunks to bound peak memory (each chunk holds G*G*zchunk doubles)
+    zchunk = max(1, int(5.0e6 // max(ngrid * ngrid, 1)))
+    for z0 in range(0, numz, zchunk):
+        zs = slice(z0, min(z0 + zchunk, numz))
+        vals = vals_all[:, zs]
+
+        # CloughTocher with multi-column values == one independent interpolant per column
+        interp = sp.interpolate.CloughTocher2DInterpolator(tri, vals)
+        m1m2_dens = interp(xi)                                        # (G*G, z)
+
+        # Fill in problematic values with zeroth-order (nearest-neighbour) interpolant
         bads = np.isnan(m1m2_dens) | (m1m2_dens < 0.0)
         log.debug(f"After interpolation, {utils.frac_str(bads)} bad values exist")
         if np.any(bads):
-            # temp = sp.interpolate.griddata(m1m2_on_mtmr_grid, dens.flatten(), tuple(m1m2_grid), method='nearest')
-            interp = sp.interpolate.NearestNDInterpolator(points, dens_redz.flatten())
-            temp = interp(tuple(m1m2_grid))
-            m1m2_dens[bads] = temp[bads]
+            rows, cols = np.nonzero(bads)
+            m1m2_dens[rows, cols] = vals[nn_idx[rows], cols]
             bads = np.isnan(m1m2_dens) | (m1m2_dens < 0.0)
             log.debug(f"After 0th order interpolation, {utils.frac_str(bads)} bad values exist")
             if np.any(bads):
@@ -1525,14 +1542,22 @@ def add_scatter_to_masses(mtot, mrat, dens, scatter, refine=4, log=None):
                 log.exception(err)
                 raise ValueError(err)
 
-        # Introduce scatter along both the 0th (primary) and 1th (secondary) axes
-        m1m2_dens = utils._scatter_with_weights(m1m2_dens, weights, axis=0)
-        m1m2_dens = utils._scatter_with_weights(m1m2_dens, weights, axis=1)
+        # (z, G, G): axis-1 is primary (m1), axis-2 is secondary (m2)
+        m1m2_dens = np.moveaxis(m1m2_dens.reshape(ngrid, ngrid, -1), -1, 0)
 
-        # Interpolate result back to mtmr grid
-        interp = sp.interpolate.RegularGridInterpolator((mgrid_log10, mgrid_log10), m1m2_dens)
-        m1m2_dens = interp(m1m2_on_mtmr_grid, method='linear').reshape(m1.shape)
-        output[:, :, ii] = m1m2_dens[...]
+        # Introduce scatter along both the primary and secondary axes:
+        #     new[k1, k2] = sum_{j1, j2} W[j1, k1] dens[j1, j2] W[j2, k2]  =  (W^T @ dens @ W)[k1, k2]
+        # NOTE: this is the convolution intended by `_scatter_with_weights(..., axis=0)` followed by
+        #       `axis=1` *after* the PR #173 einsum fix (BLAS matmul instead of einsum).
+        for jj, iz in enumerate(range(zs.start, zs.stop)):
+            ww = _weights(scatter[iz])
+            m1m2_dens[jj] = ww.T @ m1m2_dens[jj] @ ww
+
+        # Interpolate result back to mtmr grid, all redshifts of the chunk at once
+        interp = sp.interpolate.RegularGridInterpolator(
+            (mgrid_log10, mgrid_log10), np.moveaxis(m1m2_dens, 0, -1)
+        )
+        output[:, :, zs] = interp(points, method='linear').reshape(m1.shape + (-1,))
 
     return output
 
