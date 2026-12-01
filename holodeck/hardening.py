@@ -38,6 +38,7 @@ References
 from __future__ import annotations
 
 import abc
+from copy import copy
 import json
 import os
 # from typing import Union, TypeVar  # , Callable, Iterator
@@ -1957,7 +1958,7 @@ class FixedOuterTime_InnerPL_SAM(_Hardening):
                 raise ValueError(err)
             else:
                 # additional check on dadt_vals
-                if np.any(np.abs(dadt_vals)) > _DADT_SPEED_LIMIT:
+                if np.any(np.abs(dadt_vals) > _DADT_SPEED_LIMIT):
                     err = ("Hardening model exceeds dadt speed limit despite passing "
                            "`self._params_allowed` check! Something has gone wrong.")
                     log.error(err)
@@ -2684,7 +2685,7 @@ def allowed_param_range(mtot, mrat, alpha_char, rchar_9, alpha_gw, beta_gw, r9rg
         log.warning("Found min_lgdadtrchar > max_lgdadtrchar.")
     if np.any(min_nuin > max_nuin):
         log.error(f"{min_nuin=} > {max_nuin=}")
-    if np.any(np.abs(min_nuin)) > nu_inner_absmax or np.any(np.abs(max_nuin)) > nu_inner_absmax:
+    if np.any(np.abs(min_nuin) > nu_inner_absmax) or np.any(np.abs(max_nuin) > nu_inner_absmax):
         log.error(f"{min_nuin=} or {max_nuin=} > {nu_inner_absmax}.")
         
     return (
