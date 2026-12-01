@@ -1499,7 +1499,11 @@ def add_scatter_to_masses(mtot, mrat, dens, scatter, refine=4, log=None):
     numz = np.shape(dens)[2]
     ngrid = mgrid_log10.size
     points = np.column_stack(m1m2_on_mtmr_grid)                      # (M*Q, 2)
-    xi = np.column_stack([gg.ravel() for gg in m1m2_grid])           # (G*G, 2)
+    # Binaries are stored ordered (m1 >= m2).  The scatter acts on the *unordered* pair, so the m2 > m1 half
+    # of the regular grid holds the mirror image f(m2, m1); after smoothing, the m1 >= m2 half is the
+    # correctly folded result.  Evaluate the interpolant at (max, min) of each grid point.
+    gg1, gg2 = (gg.ravel() for gg in m1m2_grid)
+    xi = np.column_stack([np.maximum(gg1, gg2), np.minimum(gg1, gg2)])   # (G*G, 2)
     scatter = np.broadcast_to(np.asarray(scatter, dtype=float), (numz,))
 
     # PERF: geometry is identical for every redshift, so build it once:
@@ -1508,7 +1512,11 @@ def add_scatter_to_masses(mtot, mrat, dens, scatter, refine=4, log=None):
     #   * one back-interpolation (RegularGridInterpolator accepts trailing value dimensions).
     tri = sp.spatial.Delaunay(points)
     _, nn_idx = sp.spatial.cKDTree(points).query(xi)
-    vals_all = dens.reshape(-1, numz)                                # (M*Q, Z)
+    # The smoothing must act on the density per d(log10 m1) d(log10 m2).  `dens` is per d(log10 M) dq, and
+    #     |d(log10 M, q) / d(log10 m1, log10 m2)| = q ln(10),
+    # so multiply by q ln(10) here and divide it back out at the end.
+    jac = (mrat * np.log(10.0))[np.newaxis, :, np.newaxis]           # (1, Q, 1)
+    vals_all = (dens * jac).reshape(-1, numz)                        # (M*Q, Z)
 
     # Scatter weights depend only on the scatter value; reuse them when the scatter is z-independent
     weights_cache = {}
@@ -1561,5 +1569,6 @@ def add_scatter_to_masses(mtot, mrat, dens, scatter, refine=4, log=None):
         )
         output[:, :, zs] = interp(points, method='linear').reshape(m1.shape + (-1,))
 
+    output /= jac
     return output
 
