@@ -788,7 +788,7 @@ def char_strain_sq_from_bin_edges_redz(edges, redz, dnum=None, redz_method=None)
     mc = mc[:, :, np.newaxis, np.newaxis]
     dc = +np.inf * np.ones_like(redz)
     sel = (redz > 0.0)
-    dc[sel] = cosmo.comoving_distance(redz[sel]).cgs.value
+    dc[sel] = cosmo.z_to_dcom(redz[sel])    # PERF: grid interpolation (rel. err ~1e-7), ~5x faster than astropy
 
     # convert from observer-frame to rest-frame; still using frequency-bin centers
     fr = utils.frst_from_fobs(fc[np.newaxis, np.newaxis, np.newaxis, :], redz)
@@ -822,7 +822,7 @@ def strain_amp_from_bin_edges_redz(edges, redz, dnum=None, redz_method=None):
     mc = mc[:, :, np.newaxis, np.newaxis]
     dc = +np.inf * np.ones_like(redz)
     sel = (redz > 0.0)
-    dc[sel] = cosmo.comoving_distance(redz[sel]).cgs.value
+    dc[sel] = cosmo.z_to_dcom(redz[sel])    # PERF: grid interpolation (rel. err ~1e-7), ~5x faster than astropy
 
     # convert from observer-frame to rest-frame; still using frequency-bin centers
     fr = utils.frst_from_fobs(fc[np.newaxis, np.newaxis, np.newaxis, :], redz)

@@ -130,7 +130,7 @@ def ss_gws_redz(edges, redz, number, realize, loudest = 1, params = False, dnum=
             redz[~sel] = -1.0
             redz[redz<0] = -1.0
 
-            dcom_final[sel] = cosmo.comoving_distance(redz[sel]).cgs.value
+            dcom_final[sel] = cosmo.z_to_dcom(redz[sel])    # PERF: grid interpolation (rel. err ~1e-7)
             if np.any(dcom_final<0): print('dcom_final<0 found')
             if np.any(np.isnan(dcom_final)): print('nan dcom_final found')
             # redz[redz<0] = -1
