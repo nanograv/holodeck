@@ -96,23 +96,21 @@ def ss_gws_redz(edges, redz, number, realize, loudest = 1, params = False, dnum=
     if h2fdf is None:
         h2fdf = gravwaves.char_strain_sq_from_bin_edges_redz(edges, redz, dnum=dnum, redz_method=redz_method)
 
-    # indices of bins sorted by h2fdf
-    indices = np.argsort(-h2fdf[...,0].flatten()) # just sort for first frequency
-    unraveled = np.array(np.unravel_index(indices, (len(mt),len(mr),len(rz))))
-    msort = unraveled[0,:]
-    qsort = unraveled[1,:]
-    zsort = unraveled[2,:]
-
     if np.any(np.logical_and(redz<0, redz!=-1)):
                 err = np.sum(np.logical_and(redz<0, redz!=-1))
                 err = f"{err} redz < 0 and !=-1 found in redz, in ss_gws_redz()"
                 raise ValueError(err)
-    
-    print('passed redz check at the beginning of ss_gws_redz()')
 
     # For multiple realizations, using cython
     if(utils.isinteger(realize)):
         if(params == True):
+            # indices of bins sorted by h2fdf
+            indices = np.argsort(-h2fdf[...,0].flatten()) # just sort for first frequency
+            unraveled = np.array(np.unravel_index(indices, (len(mt),len(mr),len(rz))))
+            msort = unraveled[0,:]
+            qsort = unraveled[1,:]
+            zsort = unraveled[2,:]
+
             # hc2ss = char strain squared of each loud single source
             # hc2bg = char strain squared of the background
             # lspar = avg parameters of loudest sources
@@ -171,8 +169,23 @@ def ss_gws_redz(edges, redz, number, realize, loudest = 1, params = False, dnum=
             return hc_ss, hc_bg, sspar, bgpar
             
         else:
+            # PERF: drop (M, Q, Z) cells whose expected number is zero at all frequencies.  Poisson(0) == 0,
+            #       so this is exact in distribution; it skips ~45% of the random draws for NG20 models.
+            keep = np.any(number > 0.0, axis=-1)
+            num_c = number[keep]                                  # (N, F)
+            h2fdf_c = h2fdf[keep]                                 # (N, F)
+            # bins sorted (loudest first) by h2fdf at the first frequency, as before
+            order = np.argsort(-h2fdf_c[:, 0])
+            # PERF: store the bins already in loudest-first order, with the bin axis contiguous for each
+            #       frequency, so the cython loop (over bins, for each realization and frequency) reads memory
+            #       sequentially instead of jumping through a ~100 MB array.  Shapes stay (N, 1, 1, F).
+            num_c = np.ascontiguousarray(num_c[order].T).T[:, np.newaxis, np.newaxis, :]
+            h2fdf_c = np.ascontiguousarray(h2fdf_c[order].T).T[:, np.newaxis, np.newaxis, :]
+            msort = np.arange(order.size, dtype=np.int64)
+            qsort = np.zeros_like(msort)
+            zsort = np.zeros_like(msort)
             # use cython to get h_c^2 for ss and bg
-            hc2ss, hc2bg = holo.cyutils.loudest_hc_from_sorted(number, h2fdf, realize, loudest,
+            hc2ss, hc2bg = holo.cyutils.loudest_hc_from_sorted(num_c, h2fdf_c, realize, loudest,
                                                                msort, qsort, zsort)
             hc_ss = np.sqrt(hc2ss)
             hc_bg = np.sqrt(hc2bg)

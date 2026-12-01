@@ -49,3 +49,19 @@ def test_gwb_realizations_mean():
     edges = None   # unused when `hc2` is given
     hc = gravwaves._gws_from_number_grid_integrated_redz(edges, None, num, NREALS, hc2=hc2)
     _check_mean(hc**2, num, hc2)
+
+
+def test_loudest_plus_background_mean():
+    """Loudest sources plus background must add up to the full GWB, on average."""
+    num, hc2 = _problem(seed=1)
+    mt = np.linspace(1, 2, num.shape[0] + 1)
+    mr = np.linspace(0.1, 1, num.shape[1] + 1)
+    rz = np.linspace(0.1, 1, num.shape[2] + 1)
+    fo = np.linspace(1, 2, num.shape[3] + 1)
+    redz = np.ones((num.shape[0] + 1, num.shape[1] + 1, num.shape[2] + 1, num.shape[3]))
+    hc_ss, hc_bg = single_sources.ss_gws_redz([mt, mr, rz, fo], redz, num, NREALS, loudest=3, h2fdf=hc2)
+    total = hc_bg**2 + np.sum(hc_ss**2, axis=-1)
+    _check_mean(total, num, hc2)
+    # bins are ranked by their strain at the first frequency, so there the loudest source is never
+    # quieter than the second loudest
+    assert np.all(hc_ss[0, :, 0] >= hc_ss[0, :, 1])
