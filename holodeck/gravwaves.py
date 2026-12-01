@@ -475,7 +475,8 @@ def sampled_gws_from_sam(sam, fobs_gw, hard=hardening.Hard_GW, **kwargs):
     return gff, gwf, gwb
 
 
-def _gws_from_number_grid_integrated_redz(edges, redz, number, realize, sum=True, dnum=None, redz_method=None):
+def _gws_from_number_grid_integrated_redz(edges, redz, number, realize, sum=True, dnum=None, redz_method=None,
+                                          hc2=None):
     """
 
     Parameters
@@ -499,6 +500,9 @@ def _gws_from_number_grid_integrated_redz(edges, redz, number, realize, sum=True
         when averaging to bin centers. Required for the `weighted` method.
     redz_method : str or None
         Method passed to `redz_at_bin_centers`. None uses `REDZ_CENTERS_METHOD`.
+    hc2 : (M-1, Q-1, Z-1, F) ndarray or None
+        Precomputed output of `char_strain_sq_from_bin_edges_redz(edges, redz, dnum, redz_method)`.
+        Pass it to avoid recomputing the strain grid when it is also needed elsewhere.
 
     Returns
     -------
@@ -510,7 +514,8 @@ def _gws_from_number_grid_integrated_redz(edges, redz, number, realize, sum=True
 
     """
 
-    hc2 = char_strain_sq_from_bin_edges_redz(edges, redz, dnum=dnum, redz_method=redz_method)
+    if hc2 is None:
+        hc2 = char_strain_sq_from_bin_edges_redz(edges, redz, dnum=dnum, redz_method=redz_method)
 
     # Create a single realization
     if realize is True:

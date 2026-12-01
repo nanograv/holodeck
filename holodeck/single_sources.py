@@ -37,7 +37,8 @@ par_units = np.array([1/MSOL, 1, 1, 1, 1/MPC,  1/PC, 1])
 ############## STRAIN CALCULATIONS ################
 ###################################################
 
-def ss_gws_redz(edges, redz, number, realize, loudest = 1, params = False, dnum=None, redz_method=None):
+def ss_gws_redz(edges, redz, number, realize, loudest = 1, params = False, dnum=None, redz_method=None,
+                h2fdf=None):
        
     """ Calculate strain from the loudest single sources and background.
 
@@ -64,6 +65,9 @@ def ss_gws_redz(edges, redz, number, realize, loudest = 1, params = False, dnum=
     redz_method : str or None
         Method passed to `gravwaves.redz_at_bin_centers`. None uses
         `gravwaves.REDZ_CENTERS_METHOD`.
+    h2fdf : (M, Q, Z, F) NDarray or None
+        Precomputed `gravwaves.char_strain_sq_from_bin_edges_redz(edges, redz, dnum, redz_method)`.
+        Pass it to avoid recomputing the strain grid when it is also needed for the GWB.
 
 
     Returns
@@ -89,7 +93,8 @@ def ss_gws_redz(edges, redz, number, realize, loudest = 1, params = False, dnum=
 
 
     # hsfdf = hsamp^2 * f/df # this is same as hc^2
-    h2fdf = gravwaves.char_strain_sq_from_bin_edges_redz(edges, redz, dnum=dnum, redz_method=redz_method)
+    if h2fdf is None:
+        h2fdf = gravwaves.char_strain_sq_from_bin_edges_redz(edges, redz, dnum=dnum, redz_method=redz_method)
 
     # indices of bins sorted by h2fdf
     indices = np.argsort(-h2fdf[...,0].flatten()) # just sort for first frequency
