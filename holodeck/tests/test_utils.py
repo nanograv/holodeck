@@ -185,3 +185,13 @@ class Test__scatter_redistribute_densities:
         for ii in range(dens.shape[1]):
             col = utils.scatter_redistribute_densities(cents, dens[:, ii], scatter=0.2)
             assert np.allclose(test[:, ii], col, rtol=1e-12, atol=0.0)
+
+    def test_2d_axis1(self):
+        """`axis=1` must redistribute along the second axis (it used to be ignored)."""
+        rng = np.random.default_rng(4)
+        cents = np.logspace(6, 10, 21)
+        dens = rng.uniform(size=(4, cents.size))
+        test = utils.scatter_redistribute_densities(cents, dens, scatter=0.2, axis=1)
+        truth = utils.scatter_redistribute_densities(cents, dens.T, scatter=0.2, axis=0).T
+        assert test.shape == dens.shape
+        assert np.allclose(test, truth, rtol=1e-12, atol=0.0)
