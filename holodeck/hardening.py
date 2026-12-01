@@ -1605,7 +1605,7 @@ class FixedOuterTime_InnerPL_SAM(_Hardening):
         Default: 1.0*GYR.
     rchar_9 : float, optional
         Characteristic separation at which the inner hardening begins,
-        for 1e9 Msun BHs [cm]. Default: 1.0*PC.
+        for 1e9 Msun BHs [cm]. Default: 0.1*PC.
     alpha_char : float, optional
         Power-law index governing mass dependence of rchar. Default: -2.0/3.0.
     nu_inner : float, optional
