@@ -281,6 +281,38 @@ class Semi_Analytic_Model:
         return mstar_pri, mstar_rat, mstar_tot, redz
         #return masses
 
+    def _galaxy_to_bh_jacobian(self, step=1.0e-5):
+        """|d(log10 M*1, q*) / d(log10 M, q)| on the (M, Q, Z) grid, by central finite differences.
+
+        M*1 is the primary-galaxy stellar mass and q* the galaxy mass ratio implied by the MBH masses
+        (M, q) through the M-Mbulge relation (mean relation, no scatter).  At fixed q*,
+        d(log10 M*1) = d(log10 M*tot), so this also converts a density per d(log10 M*tot) dq*.
+
+        """
+        mmb = self._mmbulge
+        lm = np.log10(self.mtot)[:, np.newaxis, np.newaxis]
+        qq = self.mrat[np.newaxis, :, np.newaxis]
+        zz = self.redz[np.newaxis, np.newaxis, :]
+        lm, qq, zz = np.broadcast_arrays(lm, qq, zz)
+
+        def gal(lmt, mrat):
+            m1, m2 = utils.m1m2_from_mtmr(10.0**lmt, mrat)
+            s1 = mmb.mstar_from_mbh(m1, redz=zz, scatter=False)
+            s2 = mmb.mstar_from_mbh(m2, redz=zz, scatter=False)
+            return np.log10(s1), s2 / s1
+
+        hm = step
+        hq = step * qq
+        a_mp, b_mp = gal(lm + hm, qq)
+        a_mm, b_mm = gal(lm - hm, qq)
+        a_qp, b_qp = gal(lm, qq + hq)
+        a_qm, b_qm = gal(lm, qq - hq)
+        da_dm = (a_mp - a_mm) / (2 * hm)
+        db_dm = (b_mp - b_mm) / (2 * hm)
+        da_dq = (a_qp - a_qm) / (2 * hq)
+        db_dq = (b_qp - b_qm) / (2 * hq)
+        return np.abs(da_dm * db_dq - da_dq * db_dm)
+
     @property
     def static_binary_density(self):
         r"""The number-density of binaries at the edges of the grid in mtot, mrat, redz.
@@ -364,18 +396,10 @@ class Semi_Analytic_Model:
             # we want ``dn_mbhb / [dlog10(M_bh) dq_bh qz]``
             # so far we have ``dn_gal / [dlog10(M_gal) dq_gal dz]``
 
-            # dn / [dM dq dz] = (dn_gal / [dM_gal dq_gal dz]) * (dM_gal/dM_bh) * (dq_gal / dq_bh)
-            mplaw = self._mmbulge._mplaw * (1.0 + redz)**self._mmbulge._zplaw_slope
-            dqbh_dqgal = mplaw * np.power(mstar_rat, mplaw - 1.0)
-            # (dMstar-pri / dMbh-pri) * (dMbh-pri/dMbh-tot) = (dMstar-pri / dMstar-tot) * (dMstar-tot/dMbh-tot)
-            # ==> (dMstar-tot/dMbh-tot) = (dMstar-pri / dMbh-pri) * (dMbh-pri/dMbh-tot) / (dMstar-pri / dMstar-tot)
-            #                           = (dMstar-pri / dMbh-pri) * (1 / (1+q_bh)) / (1 / (1+q_star))
-            #                           = (dMstar-pri / dMbh-pri) * ((1+q_star) / (1+q_bh))
-            dmstar_dmbh_pri = self._mmbulge.dmstar_dmbh(mstar_pri, redz=redz)   # [unitless]
-            qterm = (1.0 + mstar_rat) / (1.0 + self.mrat[np.newaxis, :, np.newaxis])
-            dmstar_dmbh = dmstar_dmbh_pri * qterm
-
-            dens *= (self.mtot[:, np.newaxis, np.newaxis] / mstar_tot) * (dmstar_dmbh / dqbh_dqgal)
+            # dn / [dlog10(M) dq dz] = (dn_gal / [dlog10(M*1) dq* dz]) * |d(log10 M*1, q*) / d(log10 M, q)|
+            # The full Jacobian determinant is used: with a mass-dependent bulge fraction (or a z-dependent
+            # M-Mbulge slope) q* depends on both M and q, so the product of the two diagonal terms is not exact.
+            dens *= self._galaxy_to_bh_jacobian()
 
             # ---- Add scatter from the M-Mbulge relation
             
