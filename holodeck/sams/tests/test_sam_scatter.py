@@ -53,3 +53,25 @@ def test_scatter_matches_analytic():
     err = np.abs(new[sel] / truth[sel] - 1.0)
     assert np.median(err) < 0.01, f"median relative error {np.median(err):.3e}"
     assert np.max(err) < 0.05, f"max relative error {np.max(err):.3e}"
+
+
+def test_scatter_zero_at_some_redshifts():
+    """A scatter of zero at some redshifts (e.g. a z-evolving scatter clipped at zero) must leave those
+    slices exactly unchanged and must not produce NaNs."""
+    mtot, mrat = _grid()
+    dens = np.concatenate([_pair_density(mtot, mrat, S0)] * 3, axis=-1)
+    new = sam_module.add_scatter_to_masses(mtot, mrat, dens, np.array([SIGMA, 0.0, SIGMA]))
+    assert np.all(np.isfinite(new))
+    assert np.array_equal(new[..., 1], dens[..., 1])
+
+
+def test_sam_negative_redshift_scatter_has_no_nans():
+    """scatter(z) = scatter_dex + zplaw_scatter * log10(1+z) can go below zero at high redshift."""
+    import holodeck as holo
+    from holodeck import host_relations
+    mmb = host_relations.MMBulge_Redshift_KH2013(scatter_dex=0.1, zplaw_scatter=-0.2)
+    sam = holo.sams.Semi_Analytic_Model(
+        mtot=(1.0e6*MSOL, 1.0e11*MSOL, 21), mrat=(1e-3, 1.0, 15), redz=(1e-3, 10.0, 9),
+        gsmf=holo.sams.GSMF_Double_Schechter(), gmr=holo.sams.GMR_Illustris(), mmbulge=mmb,
+    )
+    assert np.all(np.isfinite(sam.static_binary_density))

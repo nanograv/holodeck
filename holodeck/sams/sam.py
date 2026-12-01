@@ -408,9 +408,11 @@ class Semi_Analytic_Model:
             zplaw_scatter = getattr(self._mmbulge, '_zplaw_scatter', 0)
             scatter = self._mmbulge._scatter_dex + zplaw_scatter * np.log10(1 + redz)
             scatter = scatter[-1][-1]
+            # a z-evolving scatter can go negative at high z (zplaw_scatter < 0); treat that as zero scatter
+            scatter = np.clip(scatter, 0.0, None)
                 
             log.debug(f"mmbulge scatter = {scatter}")
-            if scatter[0] > 0.0:
+            if np.any(scatter > 0.0):
                 # log.info(f"Adding MMbulge scatter ({scatter[0]:.4e})")
                 log.info(f"Adding MMbulge scatter ({', '.join(f'{ww:.4e}' for ww in scatter)})")
                 log.info(f"\tdens bef: ({utils.stats(dens)})")
@@ -1524,7 +1526,10 @@ def add_scatter_to_masses(mtot, mrat, dens, scatter, refine=4, log=None):
     def _weights(sig):
         key = float(sig)
         if key not in weights_cache:
-            weights_cache[key] = utils._get_rolled_weights(mgrid_log10, sp.stats.norm(loc=0.0, scale=key))
+            if key <= 0.0:
+                weights_cache[key] = np.eye(mgrid_log10.size)       # no scatter at this redshift
+            else:
+                weights_cache[key] = utils._get_rolled_weights(mgrid_log10, sp.stats.norm(loc=0.0, scale=key))
         return weights_cache[key]
 
     # Process redshifts in chunks to bound peak memory (each chunk holds G*G*zchunk doubles)
@@ -1570,5 +1575,8 @@ def add_scatter_to_masses(mtot, mrat, dens, scatter, refine=4, log=None):
         output[:, :, zs] = interp(points, method='linear').reshape(m1.shape + (-1,))
 
     output /= jac
+    # redshifts with no scatter are returned unchanged (no interpolation round-trip)
+    no_scatter = (scatter <= 0.0)
+    output[:, :, no_scatter] = dens[:, :, no_scatter]
     return output
 
