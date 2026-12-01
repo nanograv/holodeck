@@ -866,6 +866,13 @@ class MMBulge_Redshift(MMBulge_Standard):
         mbh = _log10_relation(mbulge, mamp_z, mplaw_z, self._scatter_dex_z, x0=self._mref)
         return mbh
 
+    def dmbulge_dmbh(self, mbulge, redz=None, **bfkwargs):
+        """Partial derivative dM_bulge / dM_bh = M_bulge / (plaw(z) * M_bh), using the z-dependent slope."""
+        zz = 0.0 if redz is None else redz
+        plaw = self._mplaw * (1.0 + zz)**self._zplaw_slope
+        mbh = self.mbh_from_mbulge(mbulge, redz=zz, scatter=False)
+        return mbulge / (plaw * mbh)
+
     def mbulge_from_mbh(self, mbh, redz, scatter):
         self._scatter_dex_z = self._scatter_dex + self._zplaw_scatter * np.log10(1.0 + redz) if scatter else None
         mamp_z = self._mamp * (1.0 + redz)**self._zplaw_amp
