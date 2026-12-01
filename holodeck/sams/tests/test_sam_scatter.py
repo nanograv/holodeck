@@ -29,7 +29,8 @@ def _grid():
 
 
 def _number(mtot, mrat, dens):
-    return np.trapezoid(np.trapezoid(dens[..., 0], mrat, axis=1), np.log10(mtot))
+    xx = utils.trapz(dens[..., 0], mrat, axis=1, cumsum=False)
+    return utils.trapz(xx, np.log10(mtot), axis=0, cumsum=False).sum()
 
 
 def test_scatter_conserves_number():
