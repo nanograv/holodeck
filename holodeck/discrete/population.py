@@ -456,8 +456,6 @@ class Pop_Illustris(_Population_Discrete):
                 self.mbulge = self.mstar_tot[:, :2]
             else:
                 self.mbulge = data['SubhaloMassInRadType'][:, st_idx, :2]   #: [grams]
-            print(f"{self.mbulge.min()=}, {self.mbulge.max()=}")
-            print(f"{self.mstar_tot.min()=}, {self.mstar_tot.max()=}")
 
             # check for zero mbulge and treat based on `self._allow_mbh0` flag
             if self.mbulge.min() == 0.0:
