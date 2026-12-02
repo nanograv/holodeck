@@ -2,6 +2,7 @@
 
 
 import numpy as np
+from scipy.interpolate import PchipInterpolator
 import holodeck as holo
 from holodeck.constants import GYR, PC, MSOL, YR, NG20_PTA_DUR
 from holodeck.librarian.lib_tools import _Param_Space, PD_Uniform, PD_Normal, PD_Uniform_Log, PD_MVNormal, PD_2D_Uniform_Variable_Ymin
