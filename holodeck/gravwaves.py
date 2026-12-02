@@ -17,6 +17,7 @@ from holodeck.constants import SPLC, NWTG, MPC
 
 
 _CALC_MC_PARS = ['mass', 'sepa', 'dadt', 'scafa', 'eccen', 'mdot']
+REDZ_CENTERS_METHOD = 'weighted'
 
 
 class Grav_Waves:
@@ -474,7 +475,23 @@ def sampled_gws_from_sam(sam, fobs_gw, hard=hardening.Hard_GW, **kwargs):
     return gff, gwf, gwb
 
 
-def _gws_from_number_grid_integrated_redz(edges, redz, number, realize, sum=True):
+def _compress_empty_cells(number, *arrays):
+    """Drop (M, Q, Z) cells whose expected number is zero at every frequency.
+
+    Poisson(0) == 0, so removing these cells does not change the distribution of any realization;
+    it only skips random draws (typically ~45% of all cells for NG20 models).  Returned arrays have
+    shape (N, 1, 1, F) so they can be passed directly to the 4D cython routines.
+
+    """
+    keep = np.any(number > 0.0, axis=-1)
+    out = [np.ascontiguousarray(number[keep])[:, np.newaxis, np.newaxis, :]]
+    for arr in arrays:
+        out.append(np.ascontiguousarray(arr[keep])[:, np.newaxis, np.newaxis, :])
+    return out
+
+
+def _gws_from_number_grid_integrated_redz(edges, redz, number, realize, sum=True, dnum=None, redz_method=None,
+                                          hc2=None):
     """
 
     Parameters
@@ -493,6 +510,14 @@ def _gws_from_number_grid_integrated_redz(edges, redz, number, realize, sum=True
         If an `int` value, then how many discrete realizations to construct.
     sum : bool,
         Whether or not to sum over axes {0, 1, 2}.
+    dnum : (M, Q, Z, F) ndarray or None
+        Differential number of binaries on the same grid as `redz`, used to weight redshifts
+        when averaging to bin centers. Required for the `weighted` method.
+    redz_method : str or None
+        Method passed to `redz_at_bin_centers`. None uses `REDZ_CENTERS_METHOD`.
+    hc2 : (M-1, Q-1, Z-1, F) ndarray or None
+        Precomputed output of `char_strain_sq_from_bin_edges_redz(edges, redz, dnum, redz_method)`.
+        Pass it to avoid recomputing the strain grid when it is also needed elsewhere.
 
     Returns
     -------
@@ -504,7 +529,8 @@ def _gws_from_number_grid_integrated_redz(edges, redz, number, realize, sum=True
 
     """
 
-    hc2 = char_strain_sq_from_bin_edges_redz(edges, redz)
+    if hc2 is None:
+        hc2 = char_strain_sq_from_bin_edges_redz(edges, redz, dnum=dnum, redz_method=redz_method)
 
     # Create a single realization
     if realize is True:
@@ -524,8 +550,9 @@ def _gws_from_number_grid_integrated_redz(edges, redz, number, realize, sum=True
     elif utils.isinteger(realize):
         if sum:
             import holodeck.cyutils   # noqa
-            # This function reate
-            hc2 = holo.cyutils.sam_poisson_gwb(number, hc2, realize)
+            # PERF: skip cells with zero expected number at all frequencies (exact; see `_compress_empty_cells`)
+            num_c, hc2_c = _compress_empty_cells(number, hc2)
+            hc2 = holo.cyutils.sam_poisson_gwb(num_c, hc2_c, realize)
 
         else:
             log.warning(f"`sum`={sum} :: this requires a large amount of memory!")
@@ -698,7 +725,70 @@ def poisson_as_needed(values, thresh=1e10):
     return output
 
 
-def char_strain_sq_from_bin_edges_redz(edges, redz):
+def redz_at_bin_centers(redz, method=None, dnum=None):
+    """Get redshifts at bin centers, handling stalled corners by the specified method.
+
+    Parameters
+    ----------
+    redz : (M,Q,Z,F) ndarray
+        Redshift values defined on the edges of the bins.
+    method : str or None
+        Method to average corners. None uses `REDZ_CENTERS_METHOD`.
+        `weighted` : Average corners weighted by their dnum, zero-ing out stalled corners.
+        `legacy`   : Average all corners regardless of stalled status, including negative ones.
+        `drop`     : Drop entire bins with any stalled corners by setting them to -inf.
+    dnum : (M,Q,Z,F) ndarray or None
+        Differential number of binaries at grid edges. Required for `weighted` method.
+
+    Returns
+    -------
+    redz_cents : (M-1, Q-1, Z-1, F) ndarray
+        Redshift values at the bin centers.
+    """
+
+    if method is None:
+        method = REDZ_CENTERS_METHOD
+
+    # Drop method matches the April 2026 fix (96728a3) applied only to lib_tools.run_model's gwb
+    # Stalled corners are set to -inf. Entire bins with those corners will be averaged to -inf
+    if method == 'drop':
+        redz_cents = np.where(redz < 0.0, -np.inf, redz)
+        redz_cents = utils.midpoints_multiax(redz_cents, axis=(0, 1, 2))
+        return redz_cents
+
+    # Unweighted average for legacy methods, assuming stalled redz is already -1.0
+    # from sam_cyutils.dynamic_binary_number_at_fobs
+    elif method == 'legacy':
+        redz_cents = utils.midpoints_multiax(redz, axis=(0, 1, 2))
+        return redz_cents
+
+    elif method == 'weighted':
+        if dnum is None:
+            raise ValueError(
+                "dnum must be provided when using 'weighted' method. "
+                "To keep the old mean of corners instead, pass method='legacy' or set "
+                "holodeck.gravwaves.REDZ_CENTERS_METHOD = 'legacy'.")
+        if np.shape(dnum) != np.shape(redz):
+            raise ValueError(
+                f"dnum shape {np.shape(dnum)} != redz shape {np.shape(redz)}; "
+                "pass the differential number (diff_num), not the integrated number.")
+
+        # Weighted average over corners with valid redshifts (#165).
+        # Stalled corners should already have dnum=0.0 from sam_cyutils.dynamic_binary_number_at_fobs
+        good = redz > 0.0 # stalled corners will be -1.0 or -inf, depending on call site
+        weights = np.where(good, dnum, 0.0) # ensure stalled corners have zero weight
+        numer = np.where(good, redz, 0.0) # set negative redz to 0, to avoid -inf redz * 0.0 dnum = np.nan
+        numer *= weights
+        numer = utils.midpoints_multiax(numer, axis=(0, 1, 2))
+        denom = utils.midpoints_multiax(weights, axis=(0, 1, 2))
+        redz_cents = np.divide(numer, denom, out=np.full_like(numer, -1.0), where=denom > 0.0)
+        return redz_cents
+
+    else:
+        raise ValueError(f"Unknown method: {method}. Must be one of 'weighted', 'legacy', or 'drop'.")
+
+
+def char_strain_sq_from_bin_edges_redz(edges, redz, dnum=None, redz_method=None):
     assert len(edges) == 4
     assert np.all([np.ndim(ee) == 1 for ee in edges])
 
@@ -709,10 +799,7 @@ def char_strain_sq_from_bin_edges_redz(edges, redz):
     # redshifts are defined across 4D grid, shape (M, Q, Z, Fc)
     #    where M, Q, Z are edges and Fc is frequency centers
     # find midpoints of redshifts in M, Q, Z dimensions, to end up with (M-1, Q-1, Z-1, Fc)
-    for dd in range(3):
-        redz = np.moveaxis(redz, dd, 0)
-        redz = kale.utils.midpoints(redz, axis=0)
-        redz = np.moveaxis(redz, 0, dd)
+    redz = redz_at_bin_centers(redz, method=redz_method, dnum=dnum)
 
     # ---- calculate GW strain ----
     mt = kale.utils.midpoints(edges[0])
@@ -722,18 +809,20 @@ def char_strain_sq_from_bin_edges_redz(edges, redz):
     mc = mc[:, :, np.newaxis, np.newaxis]
     dc = +np.inf * np.ones_like(redz)
     sel = (redz > 0.0)
-    dc[sel] = cosmo.comoving_distance(redz[sel]).cgs.value
+    dc[sel] = cosmo.z_to_dcom(redz[sel])    # PERF: grid interpolation (rel. err ~1e-7), ~5x faster than astropy
 
     # convert from observer-frame to rest-frame; still using frequency-bin centers
     fr = utils.frst_from_fobs(fc[np.newaxis, np.newaxis, np.newaxis, :], redz)
+    del redz
     # redz is set to -np.inf instead of -1, which makes fr negative and creates a nan error in hs calculation
     # so, to avoid nan, setting those fr to zero
     fr[fr<0] = 0.0
     hs = utils.gw_strain_source(mc, dc, fr)
+    del dc, fr
     hc2 = (hs ** 2) * (fc / df)
     return hc2
 
-def strain_amp_from_bin_edges_redz(edges, redz):
+def strain_amp_from_bin_edges_redz(edges, redz, dnum=None, redz_method=None):
     assert len(edges) == 4
     assert np.all([np.ndim(ee) == 1 for ee in edges])
 
@@ -744,10 +833,7 @@ def strain_amp_from_bin_edges_redz(edges, redz):
     # redshifts are defined across 4D grid, shape (M, Q, Z, Fc)
     #    where M, Q, Z are edges and Fc is frequency centers
     # find midpoints of redshifts in M, Q, Z dimensions, to end up with (M-1, Q-1, Z-1, Fc)
-    for dd in range(3):
-        redz = np.moveaxis(redz, dd, 0)
-        redz = kale.utils.midpoints(redz, axis=0)
-        redz = np.moveaxis(redz, 0, dd)
+    redz = redz_at_bin_centers(redz, method=redz_method, dnum=dnum)
 
     # ---- calculate GW strain ----
     mt = kale.utils.midpoints(edges[0])
@@ -757,10 +843,12 @@ def strain_amp_from_bin_edges_redz(edges, redz):
     mc = mc[:, :, np.newaxis, np.newaxis]
     dc = +np.inf * np.ones_like(redz)
     sel = (redz > 0.0)
-    dc[sel] = cosmo.comoving_distance(redz[sel]).cgs.value
+    dc[sel] = cosmo.z_to_dcom(redz[sel])    # PERF: grid interpolation (rel. err ~1e-7), ~5x faster than astropy
 
     # convert from observer-frame to rest-frame; still using frequency-bin centers
     fr = utils.frst_from_fobs(fc[np.newaxis, np.newaxis, np.newaxis, :], redz)
+    # 'drop' bins have redz = -inf, which makes fr negative and hs nan; zero them as char_strain_sq does
+    fr[fr<0] = 0.0
 
     hs = utils.gw_strain_source(mc, dc, fr)
     return hs

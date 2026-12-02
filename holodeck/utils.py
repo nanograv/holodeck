@@ -30,7 +30,7 @@ import numpy.typing as npt
 from scipy.interpolate import PchipInterpolator
 
 from holodeck import log, cosmo
-from holodeck.constants import NWTG, SCHW, SPLC, YR, GYR, MPC, PC, EDDT, MSOL
+from holodeck.constants import NWTG, SCHW, SPLC, YR, GYR, MPC, PC, EDDT, MSOL, NG15_PTA_DUR, NG20_PTA_DUR
 
 class _LazyNJIT:
     """A lazy proxy decorator for numba.njit to prevent compiler loading at import."""
@@ -490,11 +490,11 @@ def get_scatter_weights(uniform_cents, dist):
 
 
 def _scatter_with_weights(dens, weights, axis=0):
-    # Perform the convolution
+    """Redistribute `dens` along `axis` only: ``new[..k..] = sum_j dens[..j..] * weights[j, k]``."""
     dens = np.moveaxis(dens, axis, 0)
-    dens_new = np.einsum("j...,jk...", dens, weights)
+    # Explicit output: in implicit mode einsum puts `k` last, which transposes N-D results
+    dens_new = np.einsum("j...,jk->k...", dens, weights)
     dens_new = np.moveaxis(dens_new, 0, axis)
-    dens = np.moveaxis(dens, 0, axis)
     return dens_new
 
 
@@ -559,7 +559,7 @@ def scatter_redistribute_densities(cents, dens, dist=None, scatter=None, axis=0)
         raise ValueError(err)
 
     weights = _get_rolled_weights(log_cents, dist)
-    dens_new = _scatter_with_weights(dens, weights, axis=0)
+    dens_new = _scatter_with_weights(dens, weights, axis=axis)
     return dens_new
 
 
@@ -872,8 +872,17 @@ def ndinterp(xx, xvals, yvals, xlog=False, ylog=False):
 
     return ynew
 
+def get_current_pta_dur():
+    """Return maximum duration of PTA datasets defined in `pta_dur_list`."""
 
-def pta_freqs(dur=16.03*YR, num=40, cad=None):
+    pta_dur_list = [
+        NG15_PTA_DUR, 
+        NG20_PTA_DUR
+        ]
+    
+    return max(pta_dur_list)
+
+def pta_freqs(dur=None, num=40, cad=None):
     """Get Fourier frequency bin specifications for the given parameters.
 
     Arguments
@@ -881,7 +890,7 @@ def pta_freqs(dur=16.03*YR, num=40, cad=None):
     dur : float,
         Total observing duration, which determines the minimum sensitive frequency, ``1/dur``.
         Typically `dur` should be given in units of [sec], such that the returned frequencies are
-        in units of [1/sec] = [Hz]
+        in units of [1/sec] = [Hz]. If None, value is set using `get_current_pta_dur`. Default: None.
     num : int,
         Number of frequency bins.  If `cad` is not None, then the number of frequency bins is
         determined by `cad` and the `num` value is disregarded.
@@ -903,6 +912,10 @@ def pta_freqs(dur=16.03*YR, num=40, cad=None):
         or determined by `cad` if it is given.
 
     """
+    if dur is None:
+        dur = get_current_pta_dur() * YR
+        log.warning(f"WARNING: set `dur` to longest defined PTA duration ({dur/YR} yr).")
+
     fmin = 1.0 / dur
     if cad is not None:
         num = dur / (2.0 * cad)
@@ -914,7 +927,7 @@ def pta_freqs(dur=16.03*YR, num=40, cad=None):
     cents = cents[:-1]
     return cents, edges
 
-def gaussian_freqs(num, fmax, dur=16.03*YR):
+def gaussian_freqs(num, fmax, dur=None):
     """Get Fourier frequency bin specifications for the given parameters.
 
     Arguments
@@ -940,6 +953,10 @@ def gaussian_freqs(num, fmax, dur=16.03*YR):
         The number of frequency bins, `F` is the argument `num`.
 
     """
+    if dur is None:
+        dur = get_current_pta_dur() * YR
+        log.warning(f"WARNING: set `dur` to longest defined PTA duration ({dur/YR} yr).")
+
     ## get the minimum sensitive frequency
     fmin = 1.0 / dur
 
@@ -2599,8 +2616,9 @@ def char_strain_to_strain_amp(hc, fc, df):
     return hs
 
 
-def get_nuin_min(lgr9rg, DEFAULTS, isco_in_rg=6.0, nu_inner_absmin=-4.0, speed_limit=SPLC,
-                 mtot=(1.0e4*MSOL, 1.0e12*MSOL, 91), mrat=(1e-3, 1.0, 81)):
+def get_nuin_min(_lgr9rg, DEFAULTS, absmin=-4.0, speed_limit=SPLC,
+                 mtot=(1.0e4*MSOL, 1.0e12*MSOL, 91), mrat=(1e-3, 1.0, 81),
+                 etol=1.0e-8, chunk=256):
     """
     Minimum allowed inner hardening power-law index, nu_inner, for a given r_gw_crit_9.
 
@@ -2623,12 +2641,12 @@ def get_nuin_min(lgr9rg, DEFAULTS, isco_in_rg=6.0, nu_inner_absmin=-4.0, speed_l
        the rest are set to NaN.
     3. Evaluate the GW-driven ``|da/dt|`` at ``rgw_crit`` and solve for the
        ``nu_inner`` at which the hardening rate reaches the max da/dt,
-       clipped from below at ``nu_inner_absmin``.
+       clipped from below at ``absmin``.
     4. Return the maximum over the grid, ignoring NaNs.
 
     Parameters
     ----------
-    lgr9rg : float
+    _lgr9rg : float or array-like
         log10 of r_gw_crit_9 (transition separation for an equal-mass 1e9 Msun 
 	binary, in units of gravitational radii).
     DEFAULTS : dict
@@ -2637,10 +2655,7 @@ def get_nuin_min(lgr9rg, DEFAULTS, isco_in_rg=6.0, nu_inner_absmin=-4.0, speed_l
         - ``hard_alpha_char`` : mass scaling exponent of ``rchar``
         - ``hard_alpha_gw_crit`` : mass scaling exponent of ``rgw_crit``
         - ``hard_beta_gw_crit`` : mass ratio scaling exponent of``rgw_crit``
-    isco_in_rg : float, optional
-        ISCO radius in units of the binary's gravitational radius (default 6.0).
-        The GW hardening rate is only evaluated for ``rgw_crit >= isco_in_rg * r_g``.
-    nu_inner_absmin : float, optional
+    absmin : float, optional
         Absolute floor on ``nu_inner`` (default -4.0). Binaries where the
         speed-limit constraint is not binding return this value.
     speed_limit : float, optional
@@ -2653,12 +2668,18 @@ def get_nuin_min(lgr9rg, DEFAULTS, isco_in_rg=6.0, nu_inner_absmin=-4.0, speed_l
     mrat : tuple (float, float, int), optional
         ``(min, max, n)`` for the log-spaced grid of mass ratios
         (default 1e-3 to 1, 81 points).
-
+    etol: float, optional
+        Min nu_inner calcuated such that max dadt < (1.0-etol)*speed_limit, 
+        to avoid exceeding speed limit due to floating point error. (default 1.0e-8)
+    chunk : int, optional
+        Number of lgr9rg values processed at a time (default 256)
+        
     Returns
     -------
-    float
+    float or array-like
         The largest (most restrictive) minimum ``nu_inner`` across the grid,
-        ignoring NaNs. NaN if no grid point has ``rgw_crit < rchar``.
+        ignoring NaNs. NaN if no grid point has ``rgw_crit < rchar``. Shape
+        is the same as lgr9rg.
 
     Raises
     ------
@@ -2670,42 +2691,93 @@ def get_nuin_min(lgr9rg, DEFAULTS, isco_in_rg=6.0, nu_inner_absmin=-4.0, speed_l
 
     mtot_arr = np.logspace(*np.log10(mtot[:2]),mtot[2])
     mrat_arr = np.logspace(*np.log10(mrat[:2]),mrat[2])
-    mt, mr = np.broadcast_arrays(mtot_arr[:, np.newaxis], mrat_arr[np.newaxis, :])
 
+    # ---- quantities that do NOT depend on lgr9rg: computed once, shape (M, Q)
+    mt, mr = np.broadcast_arrays(mtot_arr[:, np.newaxis], mrat_arr[np.newaxis, :])
     m9 = mt / (1.0e9 * MSOL)
     m1, m2 = m1m2_from_mtmr(mt, mr)
     eta_norm = 4.0 * mr / np.square(1 + mr)
-
     rchar = (DEFAULTS['hard_rchar_9'] * PC) * m9**(DEFAULTS['hard_alpha_char'] + 1)
-    grav_radii = gravitational_radius(mt)
+    risco = rad_isco(m1,m2)
+    lg_rchar = np.log10(rchar)
+    # rgw_crit = 10**lgr9rg * rgw_fac
+    rgw_fac = (gravitational_radius(1.0e9 * MSOL)
+               * m9**(DEFAULTS['hard_alpha_gw_crit'] + 1)
+               * eta_norm**DEFAULTS['hard_beta_gw_crit'])
 
-    r9cm = (10.0**lgr9rg) * gravitational_radius(1.0e9 * MSOL)
-    rgw_crit = (r9cm * m9**(DEFAULTS['hard_alpha_gw_crit'] + 1) * 
-                eta_norm**DEFAULTS['hard_beta_gw_crit'])
+    r9isscalar = np.isscalar(_lgr9rg)
+    lgr = np.atleast_1d(np.asarray(_lgr9rg, dtype=float))
+    nuin_min_out = np.empty(lgr.shape)
+    warned = False
 
-    mask_inner = rgw_crit < rchar
-    mask_isco = rgw_crit >= isco_in_rg * grav_radii
+    for lo in range(0, lgr.size, chunk):
+        sl = slice(lo, lo + chunk)
+        # (C, M, Q)
+        rgw_crit = (10.0 ** lgr[sl])[:, np.newaxis, np.newaxis] * rgw_fac[np.newaxis]
 
-    with np.errstate(divide='ignore', invalid='ignore'):
-        # only pay for gw_hardening_rate_dadt where it's actually needed
-        dadt_gw_crit = np.zeros_like(rgw_crit)
-        idx = np.nonzero(mask_isco)
-        dadt_gw_crit[idx] = gw_hardening_rate_dadt(m1[idx], m2[idx], rgw_crit[idx])
+        mask_inner = rgw_crit < rchar             # has an inner hardening phase
+        if np.any(rgw_crit <= risco):
+            if not warned:
+                log.warning("found rgw_crit<=risco. Setting to risco for these binaries with no GW phase.")
+                warned = True
+            np.maximum(rgw_crit, risco, out=rgw_crit)
 
-        lgrdiff = np.log10(rchar) - np.log10(rgw_crit)
-        nuin_min_calc = 1.0 - np.log10(speed_limit/np.abs(dadt_gw_crit)-1) / lgrdiff
-        nuin_min_calc = np.maximum(nu_inner_absmin, nuin_min_calc)
+        dadt_gw_crit = gw_hardening_rate_dadt(m1, m2, rgw_crit)
+        lgrdiff = lg_rchar - np.log10(rgw_crit)
 
-    if np.any(lgrdiff[mask_inner] < 0):
-        raise ValueError(f"something went wrong: negative lgrdiff for {lgr9rg=}")
+        nuin_min_calc = 1.0 - np.log10((1.0-etol)*speed_limit / np.abs(dadt_gw_crit) - 1) / lgrdiff
+        np.maximum(nuin_min_calc, absmin, out=nuin_min_calc)
+        nuin_min_calc = np.where(mask_inner, nuin_min_calc, np.nan)
 
-    nuin_min = np.where(mask_inner, nuin_min_calc, np.nan)
+        # perform checks
+        if np.any(lgrdiff[mask_inner] < 0):
+            err = f"something went wrong: negative lgrdiff for {lgr[sl]=}"
+            log.error(err)
+            raise ValueError(err)
+        if np.any(nuin_min_calc > 1):
+            err=f"something went wrong. {np.nanmax(nuin_min_calc)=}"
+            log.error(err)
+            raise ValueError(err)
+        if np.any(np.abs(dadt_gw_crit * (1 + (rchar/rgw_crit)**(1.0-nuin_min_calc))) > speed_limit):
+            _dadt_rch = np.abs(dadt_gw_crit * (1 + (rchar/rgw_crit)**(1.0-nuin_min_calc)))
+            err=("something went wrong. "
+                 f"max dadt(rchar)={np.nanmax(_dadt_rch)}, "
+                 f"{speed_limit=}, diff={np.nanmax(_dadt_rch)-speed_limit} {np.nanmax(nuin_min_calc)=}")
+            log.error(err)
+            raise ValueError(err)   
 
-    if np.any(nuin_min > 1):
-        raise ValueError(f"something went wrong. {np.nanmax(nuin_min)=}")
+        nuin_min_out[sl] = np.nanmax(nuin_min_calc, axis=(-2, -1))
 
-    return np.nanmax(nuin_min)
+    return nuin_min_out[0] if r9isscalar else nuin_min_out
 
+
+def default_sam_grid(var):
+    """Returns default SAM grid min, max, & shape for mtot, mrat, or redz.
+    
+    Parameters
+    -----------
+    var : str
+        Must be 'mtot', 'mrat', or 'redz'. Will return a tuple of the specifications (min, max, and shape) 
+        of the grid to be used for creating a semi-analytic black hole binary population model.
+        
+    Returns
+    --------
+    default_specs : tuple, shape (3,)
+        Tuple of integers specifying the minimum, maximum, and shape of the grid for this SAM variable.
+    """
+    
+    if var=='mtot':
+        default_specs = (1.0e4*MSOL, 1.0e12*MSOL, 91)
+    elif var=='mrat':
+        default_specs = (1e-3, 1.0, 81)
+    elif var=='redz':
+        default_specs = (1e-3, 10.0, 101)
+    else:
+        raise ValueError(f"{var=} must be 'mtot', 'mrat', or 'redz'.")
+    
+    return default_specs
+    
+@deprecated_warn("use `holodeck.utils.get_nuin_min` instead to get exact, not interpolated, values)")
 def create_nuin_min_interp(lgr9rg_arr, DEFAULTS, absmin=-4.0, **kwargs):
     """
     Build an interpolator for the minimum allowed nu_inner vs. r_gw_crit_9.
@@ -2728,11 +2800,11 @@ def create_nuin_min_interp(lgr9rg_arr, DEFAULTS, absmin=-4.0, **kwargs):
         ``hard_alpha_char``, ``hard_alpha_gw_crit``, ``hard_beta_gw_crit``).
     absmin : float, optional
         Absolute floor on ``nu_inner`` (default -4.0). Passed to
-        ``get_nuin_min`` as ``nu_inner_absmin``, so the interpolated minimum
-        is never below this value (up to PCHIP behavior between grid points).
+        ``get_nuin_min`` so the interpolated minimum is never below 
+        this value (up to PCHIP behavior between grid points).
     **kwargs
         Additional keyword arguments forwarded to ``get_nuin_min``, e.g.
-        ``isco_in_rg``, ``speed_limit``, ``mtot``, ``mrat``.
+        ``speed_limit``, ``mtot``, ``mrat``.
 
     Returns
     -------
@@ -2753,7 +2825,7 @@ def create_nuin_min_interp(lgr9rg_arr, DEFAULTS, absmin=-4.0, **kwargs):
     will corrupt the neighboring intervals. Choose ``lgr9rg_arr`` so this
     doesn't happen, or filter NaNs before interpolating.
     """
-    nuin_min_arr = np.array([get_nuin_min(x, DEFAULTS, nu_inner_absmin=absmin, 
+    nuin_min_arr = np.array([get_nuin_min(x, DEFAULTS, absmin=absmin, 
                                           **kwargs) for x in lgr9rg_arr])
     # Pchip only needs lgr9rg_arr sorted increasing; 
     # nuin_min can be any shape (non-monotonic, kinked, etc.)
