@@ -96,3 +96,102 @@ class Test_GW_Methods:
         return
 
     # def test_hardening_dadt(self):
+
+
+class Test__scatter_with_weights:
+    """Regression tests: `_scatter_with_weights` must convolve along `axis` only.
+
+    Before the fix, numpy's implicit-mode einsum put the new axis last, so 2-D results came out
+    transposed and the M-Mbulge scatter in `sams.sam.add_scatter_to_masses` smoothed m1 twice and
+    never smoothed m2.
+    """
+
+    @staticmethod
+    def _expected(dens, weights, axis):
+        # new[..k..] = sum_j dens[..j..] * weights[j, k], along `axis` only
+        return np.moveaxis(np.tensordot(weights, np.moveaxis(dens, axis, 0), axes=(0, 0)), 0, axis)
+
+    @pytest.mark.parametrize("shape, axis", [
+        ((5, 7), 0),
+        ((7, 5), 1),
+        ((5, 3, 4), 0),
+        ((3, 5, 4), 1),
+        ((3, 4, 5), 2),
+    ])
+    def test_matches_tensordot(self, shape, axis):
+        rng = np.random.default_rng(12345)
+        dens = rng.uniform(size=shape)
+        num = shape[axis]
+        weights = rng.uniform(size=(num, num))    # non-symmetric
+        assert not np.allclose(weights, weights.T)
+        truth = self._expected(dens, weights, axis)
+        test = utils._scatter_with_weights(dens, weights, axis=axis)
+        assert test.shape == dens.shape
+        assert np.allclose(test, truth, rtol=1e-12, atol=0.0)
+
+    def test_m1m2_point_mass_spreads_symmetrically(self):
+        """The two-call sequence used in `add_scatter_to_masses` must smooth m1 and m2 equally."""
+        import scipy as sp
+        num = 41
+        log_cents = np.linspace(6.0, 10.0, num)    # 0.1 dex spacing
+        dist = sp.stats.norm(loc=0.0, scale=0.3)
+        weights = utils._get_rolled_weights(log_cents, dist)
+
+        # point mass off the diagonal; mirror-image positions so both axes truncate the tails equally
+        i0 = 18
+        j0 = num - 1 - i0
+        dens = np.zeros((num, num))
+        dens[i0, j0] = 1.0
+
+        # same call sequence as `sams.sam.add_scatter_to_masses`
+        dens = utils._scatter_with_weights(dens, weights, axis=0)
+        dens = utils._scatter_with_weights(dens, weights, axis=1)
+
+        # smoothing along each axis independently gives the separable (outer-product) kernel
+        truth = np.outer(weights[i0, :], weights[j0, :])
+        assert np.allclose(dens, truth, rtol=1e-12, atol=1e-15)
+
+        # marginal standard deviations (in dex) in m1 and m2 are equal
+        m1_marg = dens.sum(axis=1)
+        m2_marg = dens.sum(axis=0)
+
+        def std(marg):
+            mean = np.sum(marg * log_cents) / marg.sum()
+            return np.sqrt(np.sum(marg * (log_cents - mean)**2) / marg.sum())
+
+        assert np.isclose(std(m1_marg), std(m2_marg), rtol=1e-10)
+        # and match the input scatter (the 0.1 dex binning adds dx^2/12 in quadrature)
+        assert np.isclose(std(m1_marg), np.sqrt(0.3**2 + 0.1**2/12), rtol=1e-2)
+
+
+class Test__scatter_redistribute_densities:
+
+    def test_1d(self):
+        rng = np.random.default_rng(2)
+        cents = np.logspace(6, 10, 21)
+        dens = rng.uniform(size=cents.size)
+        import scipy as sp
+        weights = utils._get_rolled_weights(np.log10(cents), sp.stats.norm(loc=0.0, scale=0.2))
+        test = utils.scatter_redistribute_densities(cents, dens, scatter=0.2)
+        assert np.allclose(test, dens @ weights, rtol=1e-12, atol=0.0)
+
+    def test_2d_axis0(self):
+        """Each column along the non-scattered axis is redistributed independently."""
+        rng = np.random.default_rng(3)
+        cents = np.logspace(6, 10, 21)
+        dens = rng.uniform(size=(cents.size, 4))
+        test = utils.scatter_redistribute_densities(cents, dens, scatter=0.2)
+        assert test.shape == dens.shape
+        for ii in range(dens.shape[1]):
+            col = utils.scatter_redistribute_densities(cents, dens[:, ii], scatter=0.2)
+            assert np.allclose(test[:, ii], col, rtol=1e-12, atol=0.0)
+
+    def test_2d_axis1(self):
+        """`axis=1` must redistribute along the second axis (it used to be ignored)."""
+        rng = np.random.default_rng(4)
+        cents = np.logspace(6, 10, 21)
+        dens = rng.uniform(size=(4, cents.size))
+        test = utils.scatter_redistribute_densities(cents, dens, scatter=0.2, axis=1)
+        truth = utils.scatter_redistribute_densities(cents, dens.T, scatter=0.2, axis=0).T
+        assert test.shape == dens.shape
+        assert np.allclose(test, truth, rtol=1e-12, atol=0.0)
