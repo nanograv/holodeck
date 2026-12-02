@@ -253,8 +253,13 @@ class _Param_Space(abc.ABC):
         sam = self._init_sam(sam_shape, settings)
         hard = self._init_hard(sam, settings)
         if hasattr(self, "mtot_for_nuin_lims") and hasattr(self, "mrat_for_nuin_lims"):
-            if np.any(sam.mtot != self.mtot_for_nuin_lims) or np.any(sam.mrat != self.mrat_for_nuin_lims):
-                log.warning(f"SAM and nu_inner interpolator grid shape mismatch: \n{sam.mtot=}, {self.mtot_for_nuin_lims=}, {sam.mrat=}, {self.mrat_for_nuin_lims=}")
+            mt_tup = (sam.mtot[0],sam.mtot[-1],sam.mtot.size)
+            mr_tup = (sam.mrat[0],sam.mrat[-1],sam.mrat.size)
+            if (not np.allclose(mt_tup,self.mtot_for_nuin_lims) or 
+                not np.allclose(mr_tup,self.mrat_for_nuin_lims)):
+                warn = (f"SAM and nu_inner interpolator grid shape mismatch: \n{mt_tup=}, "
+                        f"{self.mtot_for_nuin_lims=}, {mr_tup=}, {self.mrat_for_nuin_lims=}")
+                log.warning(warn)
 
         return sam, hard
 
@@ -977,25 +982,27 @@ class PD_2D_Uniform_Variable_Ymin(_Param_Dist):
     """
 
     def __init__(self, x_name, y_name, x_lo, x_hi, 
-                 y_abs_lo, y_hi, y_lo_interp_func, 
+                 y_abs_lo, y_hi, y_lo_func, 
                  parspace_defaults,
                  n_cdf_grid_min=1000, **kwargs):
 
-        interp_kwargs = {}
+        y_lo_kwargs = {}
         if 'mtot' in kwargs:
-            interp_kwargs['mtot'] = kwargs.pop('mtot')
+            y_lo_kwargs['mtot'] = kwargs.pop('mtot')
         if 'mrat' in kwargs:
-            interp_kwargs['mrat'] = kwargs.pop('mrat')
+            y_lo_kwargs['mrat'] = kwargs.pop('mrat')
 
         super().__init__(name=(x_name, y_name), **kwargs)
         self._x_lo = x_lo
         self._x_hi = x_hi
         self._y_abs_lo = y_abs_lo
         self._y_hi = y_hi
-        self._y_lo_interp_func = y_lo_interp_func
+        #self._y_lo_interp_func = y_lo_interp_func
+        self._y_lo_func = y_lo_func
         self._parspace_defaults = parspace_defaults
         self._n_cdf_grid_min = n_cdf_grid_min
-        self._interp_kwargs = interp_kwargs
+        #self._interp_kwargs = interp_kwargs
+        self._y_lo_kwargs = y_lo_kwargs
 
     def _dist_func(self, uu):
         """uu is expected to be a (n_samples, n_dims) array of uniform [0, 1] variables."""
@@ -1004,9 +1011,12 @@ class PD_2D_Uniform_Variable_Ymin(_Param_Dist):
 
         x_grid = np.linspace(self._x_lo, self._x_hi, n_cdf_grid)
         # `y_height` should be the larger of nu_max - nu_min, or 0
-        y_lo_interp = self._y_lo_interp_func(x_grid, self._parspace_defaults, 
-                                             absmin=self._y_abs_lo, **self._interp_kwargs)
-        y_height = np.clip(self._y_hi - y_lo_interp(x_grid), 0.0, None)
+        #y_lo_interp = self._y_lo_interp_func(x_grid, self._parspace_defaults, 
+        #                                     absmin=self._y_abs_lo, **self._interp_kwargs)
+        y_lo_grid = self._y_lo_func(x_grid, self._parspace_defaults, 
+                                    absmin=self._y_abs_lo, **self._y_lo_kwargs)
+
+        y_height = np.clip(self._y_hi - y_lo_grid, 0.0, None)
 
         # integrate to get CDF over x (trapezoid rule)
         cdf = np.concatenate([[0.0], np.cumsum(0.5*(y_height[1:]+y_height[:-1])*np.diff(x_grid))])  
@@ -1018,7 +1028,9 @@ class PD_2D_Uniform_Variable_Ymin(_Param_Dist):
         xx = np.interp(uu[:,0], cdf, x_grid)
 
         # uniform y within the strip at each sampled x
-        y_lo = y_lo_interp(xx)
+        #y_lo = y_lo_interp(xx)
+        y_lo = self._y_lo_func(xx, self._parspace_defaults, 
+                               absmin=self._y_abs_lo, **self._y_lo_kwargs)
         yy = y_lo + (self._y_hi - y_lo) * uu[:,1]
 
         return np.vstack([xx, yy]).T
@@ -1169,12 +1181,26 @@ def run_model(
         data["number"] = number
         data["redz_final"] = redz_final
 
-        gwb_pars, num_pars, gwb_mtot_redz_final, num_mtot_redz_final = _calc_model_details(edges, redz_final, number)
+        gwb_pars, num_pars, gwb_mtot_redz_final, num_mtot_redz_final = _calc_model_details(
+            edges, redz_final, number, dnum=diff_num)
 
         data["gwb_params"] = gwb_pars
         data["num_params"] = num_pars
         data["gwb_mtot_redz_final"] = gwb_mtot_redz_final
         data["num_mtot_redz_final"] = num_mtot_redz_final
+
+    # galaxy mergers that stall
+    # set to -inf so they can't contribute to GWB; this only matters for the 'legacy' method,
+    # since 'weighted' gives -1 and -inf corners zero weight alike
+    redz_gwb = np.where(use_redz < 0.0, -np.inf, use_redz) if gwb_flag else None
+
+    # PERF: the strain grid h_s^2 f/df is identical for the singles and the GWB calculations when the
+    # 'weighted' redshift-centering method is used (stalled corners get zero weight whether they are -1
+    # or -inf), so compute it once.  Other methods keep the previous, separate calculations.
+    h2fdf = None
+    if (gwb_flag and (singles_flag or params_flag)
+            and (holo.gravwaves.REDZ_CENTERS_METHOD == 'weighted')):
+        h2fdf = holo.gravwaves.char_strain_sq_from_bin_edges_redz(edges, redz_gwb, dnum=diff_num)
 
     # calculate single sources and/or binary parameters
     if singles_flag or params_flag:
@@ -1187,6 +1213,8 @@ def run_model(
             realize=nreals,
             loudest=nloudest,
             params=params_flag,
+            dnum=diff_num,
+            h2fdf=h2fdf,
         )
         if params_flag:
             hc_ss, hc_bg, sspar, bgpar = vals
@@ -1200,15 +1228,16 @@ def run_model(
             data["hc_bg"] = hc_bg
 
     if gwb_flag:
-        negative_mask = use_redz < 0.0 # galaxy mergers that stall
-        use_redz[negative_mask] = -np.inf # set to -inf so they can't contribute to GWB
-        gwb = holo.gravwaves._gws_from_number_grid_integrated_redz(edges, use_redz, number, nreals)
+        gwb = holo.gravwaves._gws_from_number_grid_integrated_redz(
+            edges, redz_gwb, number, nreals, dnum=diff_num, hc2=h2fdf,
+        )
+        del redz_gwb, h2fdf
         data["gwb"] = gwb
 
     return data
 
 
-def _calc_model_details(edges, redz_final, number):
+def _calc_model_details(edges, redz_final, number, dnum=None, redz_method=None):
     """Calculate derived properties from the given populations.
 
     Parameters
@@ -1219,6 +1248,12 @@ def _calc_model_details(edges, redz_final, number):
         Redshift final (redshift at the given frequencies).
     number : (M-1, Q-1, Z-1, F)
         Absolute number of binaries in the given bin (dimensionless).
+    dnum : (M,Q,Z,F) or None
+        Differential number of binaries on the same grid as `redz_final`, used to weight
+        redshifts when averaging to bin centers. Required for the `weighted` method.
+    redz_method : str or None
+        Method passed to `holo.gravwaves.redz_at_bin_centers`. None uses
+        `holo.gravwaves.REDZ_CENTERS_METHOD`.
 
     Returns
     -------
@@ -1234,7 +1269,8 @@ def _calc_model_details(edges, redz_final, number):
     nzbins = len(redz) - 1
     nfreqs = len(edges[3]) - 1
     # (M-1, Q-1, Z-1, F) characteristic-strain squared for each bin
-    hc2 = holo.gravwaves.char_strain_sq_from_bin_edges_redz(edges, redz_final)
+    hc2 = holo.gravwaves.char_strain_sq_from_bin_edges_redz(
+        edges, redz_final, dnum=dnum, redz_method=redz_method)
     # strain-squared weighted number of binaries
     hc2_num = hc2 * number
     # (F,) total GWB in each frequency bin
@@ -1266,9 +1302,7 @@ def _calc_model_details(edges, redz_final, number):
     # ---- calculate redz_final based distributions
 
     # get final-redshift at bin centers
-    rz = redz_final.copy()
-    for ii in range(3):
-        rz = utils.midpoints(rz, axis=ii)
+    rz = holo.gravwaves.redz_at_bin_centers(redz_final, method=redz_method, dnum=dnum)
 
     gwb_mtot_redz_final = np.zeros((nmbins, nzbins, nfreqs))
     num_mtot_redz_final = np.zeros((nmbins, nzbins, nfreqs))
