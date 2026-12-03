@@ -23,6 +23,34 @@ To-Do (Hardening)
         functional form to implement would be GW + log-uniform hardening time, the same as the
         current phenomenological model but with both power-laws set to 0.
 
+
+TODO: (cosmosim) use simulation-measured host properties instead of this mbh -> mstar -> mhalo chain.
+        
+        *Dynamical_Friction_NFW: Discrete cosmosims provide the stellar mass directly (`pop.mstar_tot`) and the halo mass
+        is recoverable from the merger/group catalog, removing two inferential hops before
+        the NFW profile is built.  Same optional-argument pattern as suggested in
+        Sesana_Scattering.
+
+        *Sesana_Scattering: use simulation-measured `mbulge` and `vdisp` when available, instead of
+        re-deriving them from `mtot` via the M-Mbulge / M-sigma relations.
+        The discrete populations already carry these per-binary (`pop.mbulge` from
+        `SubhaloMassInRadType`, `pop.vdisp` from `SubhaloVelDisp`), and `Evolution`
+        keeps a reference to the population as `evo._pop`.
+        
+        Suggested approach: add optional `mbulge=None, vdisp=None` arguments here and
+        fall back to the scaling relations only when they are not supplied; have
+        `dadt_dedt()` pass `evo._pop.mbulge` / `evo._pop.vdisp` when present.
+        
+        NOTE: with `PM_Mass_Reset(scatter=True)` (the default), `pop.mass` was itself
+        drawn from `pop.mbulge` through `mmbulge` *with* scatter, so the round-trip
+        mbulge_sim -> mbh -> mbulge_inferred below does NOT recover the sim value.
+        
+        CAUTION: `pop.mbulge` is measured inside a stellar half-mass radius, which is
+        not the same quantity the M-Mbulge relation was calibrated against.
+    
+        CAUTION: indexing. In `cEvolution` the host arrays must be indexed by `bin`,
+        which only aligns with `pop` if no binaries were dropped in `cEvolution.__init__`.
+
 References
 ----------
 * [BBR1980]_ Begelman, Blandford & Rees 1980.
@@ -38,6 +66,7 @@ References
 from __future__ import annotations
 
 import abc
+from copy import copy
 import json
 import os
 # from typing import Union, TypeVar  # , Callable, Iterator
@@ -54,7 +83,7 @@ from holodeck import utils, cosmo, log, _PATH_DATA, galaxy_profiles
 from holodeck.host_relations import (
     get_stellar_mass_halo_mass_relation, get_mmbulge_relation, get_msigma_relation
 )
-from holodeck.constants import GYR, NWTG, PC, MSOL, SPLC
+from holodeck.constants import GYR, NWTG, PC, MSOL, SPLC, YR
 
 #: number of influence radii to set minimum radius for dens calculation
 _MIN_DENS_RAD__INFL_RAD_MULT = 10.0
@@ -63,6 +92,9 @@ _SCATTERING_DATA_FILENAME = "SHM06_scattering_experiments.json"
 # Absolute upper limit on dadt for binary hardening
 # Currently implemented only for FixedOuterTime_InnerPL_SAM hardening method.
 _DADT_SPEED_LIMIT = 1.0 * SPLC
+
+# Default PTA duration
+DEF_PTA_DUR = utils.get_current_pta_dur()
 
 # =================================================================================================
 # ====    Hardening Classes    ====
@@ -1601,7 +1633,7 @@ class FixedOuterTime_InnerPL_SAM(_Hardening):
         Default: 1.0*GYR.
     rchar_9 : float, optional
         Characteristic separation at which the inner hardening begins,
-        for 1e9 Msun BHs [cm]. Default: 1.0*PC.
+        for 1e9 Msun BHs [cm]. Default: 0.1*PC.
     alpha_char : float, optional
         Power-law index governing mass dependence of rchar. Default: -2.0/3.0.
     nu_inner : float, optional
@@ -1625,7 +1657,8 @@ class FixedOuterTime_InnerPL_SAM(_Hardening):
         normalized symmetric mass ratio. Default: +0.25.
     fobs_min : float, optional
         Minimum observed GW frequency to consider [Hz]. All binaries must have 
-        2*forb(rchar) < fobs_min if `enforce_physical_params`=True. Default: 9.0e-10.
+        2*forb(rchar) < fobs_min if `enforce_physical_params`=True. 
+        Default: 0.5/(DEF_PTA_DUR*YR). 
     enforce_physical_params : bool, optional
         If True, require that all model parameters satisfy physical constraints
         (e.g., allowed ranges from `check_params_allowed`). Default: False.
@@ -1684,11 +1717,11 @@ class FixedOuterTime_InnerPL_SAM(_Hardening):
     CONSISTENT = True
     
     def __init__(self, sam, num_steps=300, outer_time=1.0*GYR, 
-                 inner_model_type=0, rchar_9=1.0*PC, alpha_char=-2.0/3.0,
+                 inner_model_type=0, rchar_9=0.1*PC, alpha_char=-2.0/3.0,
                  nu_inner=0.0, dadt_rchar=None, inner_time=None,
                  gw_crit_units='rg', r_gw_crit_9=10**2.5, 
                  alpha_gw_crit=-0.25, beta_gw_crit=+0.25,
-                 fobs_min=9.0e-10,
+                 fobs_min=0.5/(DEF_PTA_DUR*YR),
                  enforce_physical_params=False,
                  require_inner_and_gw_phases=False):
         """
@@ -1744,7 +1777,12 @@ class FixedOuterTime_InnerPL_SAM(_Hardening):
 
         else:
             raise ValueError(f"Invalid {inner_model_type=}. Must be one of: 0, 1, 2, 3.")
-        
+
+        if fobs_min is not None and fobs_min > 0.5/(DEF_PTA_DUR*YR):
+                warn = (f"{fobs_min=} >0.5/(current PTA Tspan): {0.5/(DEF_PTA_DUR*YR)}. "
+                        f"This is *incorrect* unless you are using an older PTA data set.")
+                log.warning(warn)
+            
         self._inner_model_type = inner_model_type  
         self._fobs_min = fobs_min # if not None, ensure all binaries start outside the PTA band
         self._enforce_physical_params = enforce_physical_params # throw error if not physical
@@ -1774,14 +1812,8 @@ class FixedOuterTime_InnerPL_SAM(_Hardening):
                     if not k.startswith('__') and not callable(v)
                 }
                 log.error(f"Invalid params: {classvars}")
-                mt, mr, = np.broadcast_arrays(
-                    _mtot[:, np.newaxis],
-                    _mrat[np.newaxis, :]
-                )
                 log.error(f"total # of bad mt,mr combos: "
                           f"{self._params_allowed[self._params_allowed==False].shape}")
-                log.error(f"Bad mt values: {mt[self._params_allowed==False]}")
-                log.error(f"Bad mr values: {mr[self._params_allowed==False]}") 
                 raise ValueError(err)
         else:
             if np.any(self._params_allowed==False):
@@ -1954,7 +1986,7 @@ class FixedOuterTime_InnerPL_SAM(_Hardening):
                 raise ValueError(err)
             else:
                 # additional check on dadt_vals
-                if np.any(np.abs(dadt_vals)) > _DADT_SPEED_LIMIT:
+                if np.any(np.abs(dadt_vals) > _DADT_SPEED_LIMIT):
                     err = ("Hardening model exceeds dadt speed limit despite passing "
                            "`self._params_allowed` check! Something has gone wrong.")
                     log.error(err)
@@ -2681,7 +2713,7 @@ def allowed_param_range(mtot, mrat, alpha_char, rchar_9, alpha_gw, beta_gw, r9rg
         log.warning("Found min_lgdadtrchar > max_lgdadtrchar.")
     if np.any(min_nuin > max_nuin):
         log.error(f"{min_nuin=} > {max_nuin=}")
-    if np.any(np.abs(min_nuin)) > nu_inner_absmax or np.any(np.abs(max_nuin)) > nu_inner_absmax:
+    if np.any(np.abs(min_nuin) > nu_inner_absmax) or np.any(np.abs(max_nuin) > nu_inner_absmax):
         log.error(f"{min_nuin=} or {max_nuin=} > {nu_inner_absmax}.")
         
     return (
