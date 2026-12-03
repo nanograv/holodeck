@@ -5,6 +5,7 @@ expected number are skipped internally, so these tests include many of them.
 """
 
 import numpy as np
+import pytest
 
 from holodeck import gravwaves, single_sources
 
@@ -18,6 +19,19 @@ def _problem(seed=0):
     num[rng.uniform(size=(M, Q, Z)) < 0.5] = 0.0          # empty cells
     hc2 = 10**rng.uniform(-31, -29, (M, Q, Z, F))
     return num, hc2
+
+
+def _toy_singles(num, hc2, nreals=NREALS, loudest=3, params=False):
+    """Run `ss_gws_redz` on a toy grid whose strain `hc2` is given directly; also return the M, Q, Z centers."""
+    M, Q, Z, F = num.shape
+    edges = [np.linspace(1, 2, M + 1), np.linspace(0.1, 1, Q + 1), np.linspace(0.1, 1, Z + 1),
+             np.linspace(1, 2, F + 1)]
+    # positive final redshifts on the (M, Q, Z) edge grid; only `params=True` uses them (and `dnum`)
+    redz = np.ones((M + 1, Q + 1, Z + 1, F))
+    vals = single_sources.ss_gws_redz(edges, redz, num, nreals, loudest=loudest, params=params,
+                                      dnum=np.ones_like(redz), h2fdf=hc2)
+    cents = [0.5 * (ee[1:] + ee[:-1]) for ee in edges[:3]]
+    return vals, cents
 
 
 def _check_mean(samples, num, hc2):
@@ -51,17 +65,39 @@ def test_gwb_realizations_mean():
     _check_mean(hc**2, num, hc2)
 
 
-def test_loudest_plus_background_mean():
-    """Loudest sources plus background must add up to the full GWB, on average."""
+@pytest.mark.parametrize('params', [False, True])
+def test_loudest_plus_background_mean(params):
+    """Loudest sources plus background must add up to the full GWB, on average, and the loudest sources
+    must come out loudest-first at every frequency.
+
+    `_problem` draws each cell's strain independently at each frequency, so the order of the cells changes
+    from one frequency to the next, as it does when the final redshift depends on frequency.
+    """
     num, hc2 = _problem(seed=1)
-    mt = np.linspace(1, 2, num.shape[0] + 1)
-    mr = np.linspace(0.1, 1, num.shape[1] + 1)
-    rz = np.linspace(0.1, 1, num.shape[2] + 1)
-    fo = np.linspace(1, 2, num.shape[3] + 1)
-    redz = np.ones((num.shape[0] + 1, num.shape[1] + 1, num.shape[2] + 1, num.shape[3]))
-    hc_ss, hc_bg = single_sources.ss_gws_redz([mt, mr, rz, fo], redz, num, NREALS, loudest=3, h2fdf=hc2)
+    (hc_ss, hc_bg, *pars), cents = _toy_singles(num, hc2, params=params)
     total = hc_bg**2 + np.sum(hc_ss**2, axis=-1)
     _check_mean(total, num, hc2)
-    # bins are ranked by their strain at the first frequency, so there the loudest source is never
-    # quieter than the second loudest
-    assert np.all(hc_ss[0, :, 0] >= hc_ss[0, :, 1])
+    # ranked separately at each frequency, the loudest source is never quieter than the next one
+    assert np.all(np.diff(hc_ss, axis=-1) <= 0.0)
+
+    if params:
+        # each loud source's (M, Q, Z) parameters must point to a cell with that source's strain
+        sspar = pars[0]
+        mm, qq, zz = [np.abs(sspar[ii][..., np.newaxis] - cents[ii]).argmin(axis=-1) for ii in range(3)]
+        ff = np.arange(num.shape[-1])[:, np.newaxis, np.newaxis]
+        found = hc_ss > 0.0
+        assert np.allclose(hc_ss[found]**2, hc2[mm, qq, zz, ff][found], rtol=1e-12, atol=0.0)
+
+
+@pytest.mark.parametrize('params', [False, True])
+def test_loudest_cell_changes_with_frequency(params):
+    """Cell `kk` is the loudest at frequency `kk`; the loudest sources must come from it at every frequency."""
+    M = F = 3
+    num = np.full((M, 1, 1, F), 50.0)                 # every cell is occupied in every realization
+    hc2 = np.ones((M, 1, 1, F))
+    hc2[np.arange(M), 0, 0, np.arange(F)] = 2.0
+    (hc_ss, *rest), cents = _toy_singles(num, hc2, nreals=20, loudest=2, params=params)
+    assert np.all(hc_ss == np.sqrt(2.0))
+    if params:
+        sspar = rest[1]
+        assert np.allclose(sspar[0], cents[0][:, np.newaxis, np.newaxis], rtol=1e-12, atol=0.0)
