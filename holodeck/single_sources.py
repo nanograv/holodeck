@@ -104,13 +104,6 @@ def ss_gws_redz(edges, redz, number, realize, loudest = 1, params = False, dnum=
     # For multiple realizations, using cython
     if(utils.isinteger(realize)):
         if(params == True):
-            # indices of bins sorted by h2fdf
-            indices = np.argsort(-h2fdf[...,0].flatten()) # just sort for first frequency
-            unraveled = np.array(np.unravel_index(indices, (len(mt),len(mr),len(rz))))
-            msort = unraveled[0,:]
-            qsort = unraveled[1,:]
-            zsort = unraveled[2,:]
-
             # hc2ss = char strain squared of each loud single source
             # hc2bg = char strain squared of the background
             # lspar = avg parameters of loudest sources
@@ -148,11 +141,23 @@ def ss_gws_redz(edges, redz, number, realize, loudest = 1, params = False, dnum=
 
 
 
-            hc2ss, hc2bg, sspar, bgpar = \
-                holo.cyutils.loudest_hc_and_par_from_sorted_redz(
-                    number, h2fdf, realize, loudest,
-                    mt, mr, rz, redz, dcom_final, sepa, angs,
-                    msort, qsort, zsort)
+            # bins sorted (loudest first) separately at each frequency: when the final redshift depends on
+            # frequency (self-consistent hardening), so does the order of the bins.  The cython routine treats
+            # each frequency independently, so call it once per frequency with that frequency's order.
+            nfreqs = number.shape[-1]
+            hc2ss = np.zeros((nfreqs, realize, loudest))
+            hc2bg = np.zeros((nfreqs, realize))
+            sspar = np.zeros((4, nfreqs, realize, loudest))
+            bgpar = np.zeros((7, nfreqs, realize))
+            for ff in range(nfreqs):
+                this_freq = np.s_[..., ff:ff+1]     # keeps a length-1 frequency axis; cython takes 4D arrays
+                order = np.argsort(-h2fdf[..., ff], axis=None)
+                msort, qsort, zsort = np.unravel_index(order, number.shape[:3])
+                hc2ss[ff:ff+1], hc2bg[ff:ff+1], sspar[:, ff:ff+1], bgpar[:, ff:ff+1] = \
+                    holo.cyutils.loudest_hc_and_par_from_sorted_redz(
+                        number[this_freq], h2fdf[this_freq], realize, loudest,
+                        mt, mr, rz, redz[this_freq], dcom_final[this_freq], sepa[this_freq], angs[this_freq],
+                        msort, qsort, zsort)
             hc_ss = np.sqrt(hc2ss) # calculate single source strain
             hc_bg = np.sqrt(hc2bg) # calculate background strain
 
@@ -172,16 +177,18 @@ def ss_gws_redz(edges, redz, number, realize, loudest = 1, params = False, dnum=
             # PERF: drop (M, Q, Z) cells whose expected number is zero at all frequencies.  Poisson(0) == 0,
             #       so this is exact in distribution; it skips ~45% of the random draws for NG20 models.
             keep = np.any(number > 0.0, axis=-1)
-            num_c = number[keep]                                  # (N, F)
-            h2fdf_c = h2fdf[keep]                                 # (N, F)
-            # bins sorted (loudest first) by h2fdf at the first frequency, as before
-            order = np.argsort(-h2fdf_c[:, 0])
+            num_c = np.ascontiguousarray(number[keep].T)          # (F, N)
+            h2fdf_c = np.ascontiguousarray(h2fdf[keep].T)         # (F, N)
+            # bins sorted (loudest first) separately at each frequency: when the final redshift depends on
+            # frequency (self-consistent hardening), so does the order of the bins
+            order = np.argsort(-h2fdf_c, axis=-1)
             # PERF: store the bins already in loudest-first order, with the bin axis contiguous for each
             #       frequency, so the cython loop (over bins, for each realization and frequency) reads memory
             #       sequentially instead of jumping through a ~100 MB array.  Shapes stay (N, 1, 1, F).
-            num_c = np.ascontiguousarray(num_c[order].T).T[:, np.newaxis, np.newaxis, :]
-            h2fdf_c = np.ascontiguousarray(h2fdf_c[order].T).T[:, np.newaxis, np.newaxis, :]
-            msort = np.arange(order.size, dtype=np.int64)
+            num_c = np.take_along_axis(num_c, order, axis=-1).T[:, np.newaxis, np.newaxis, :]
+            h2fdf_c = np.take_along_axis(h2fdf_c, order, axis=-1).T[:, np.newaxis, np.newaxis, :]
+            msort = np.arange(order.shape[-1], dtype=np.int64)
+            del order
             qsort = np.zeros_like(msort)
             zsort = np.zeros_like(msort)
             # use cython to get h_c^2 for ss and bg
