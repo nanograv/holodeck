@@ -844,8 +844,7 @@ class Semi_Analytic_Model:
         * There is no coalescence of binaries cutting them off at high-frequencies.
 
         """
-        redz = self.redz[np.newaxis, np.newaxis, :]
-        mstar_pri, mstar_rat, mstar_tot, redz = self.mass_stellar()
+        mstar_pri, mstar_rat, mstar_tot, _ = self.mass_stellar()
 
         # default to using `redz_prime` values if a GMT instance is stored
         if redz_prime is None:
@@ -855,18 +854,22 @@ class Semi_Analytic_Model:
             self._log.exception(err)
             raise AttributeError(err)
 
-        rz = self.redz
+        # initial redshift of galaxy merger, matching static_binary_density calculation
+        redz_init = self.redz[np.newaxis, np.newaxis, :]
+        # emission redshift of binaries z', after galaxy-merger time delay, if a GMT instance is stored.
+        # this is set to the initial redshift if no GMT instance is stored
+        redz_emit = redz_init
         if redz_prime:
             gmt_mass = mstar_tot if GMT_USES_MTOT else mstar_pri
-            rz, _ = self._gmt.zprime(gmt_mass, mstar_rat, rz)
-            print(f"{self} :: {utils.stats(rz)=}")
+            redz_emit, _ = self._gmt.zprime(gmt_mass, mstar_rat, self.redz)
 
         # d^3 n / [dlog10(M) dq dz] in units of [Mpc^-3], convert to [cm^-3]
         ndens = self.static_binary_density / (MPC**3)
 
         mt = self.mtot[:, np.newaxis, np.newaxis]
         mr = self.mrat[np.newaxis, :, np.newaxis]
-        gwb = holo.gravwaves.gwb_ideal(fobs_gw, ndens, mt, mr, rz, dlog10=True, sum=sum)
+        gwb = holo.gravwaves.gwb_ideal(
+            fobs_gw, ndens, mt, mr, redz_init, dlog10=True, sum=sum, redz_emit=redz_emit)
         return gwb
 
     def gwb(self, fobs_gw_edges, hard=holo.hardening.Hard_GW(), realize=100, loudest=1, params=False):

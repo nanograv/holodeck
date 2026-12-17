@@ -177,22 +177,24 @@ class Simple_SAM:
 
         mg = self.mass_gal[:, np.newaxis, np.newaxis]    # this is _primary_ galaxy
         qg = self.mrat_gal[np.newaxis, :, np.newaxis]
-        rz = self.redz[np.newaxis, np.newaxis, :]
+        redz_init = self.redz[np.newaxis, np.newaxis, :]
 
         mtot = self.mbh[:, :, np.newaxis]
         mrat = self.qbh[np.newaxis, :, np.newaxis]
-        ndens = sam._ndens_mbh(mg, qg, rz) / (MPC**3)
+        ndens = sam._ndens_mbh(mg, qg, redz_init) / (MPC**3)
 
         # convert from initial galaxy-merger redshift, to after galaxy merger-time
+        redz_emit = redz_init
         if redz_prime:
-            rz = self._zprime(mg, qg, rz)
-            print(f"{self} :: {utils.stats(rz)=}")
+            redz_emit = self._zprime(mg, qg, redz_init)
 
         # convert from dn/dlog10(M) ==> dn/dM
         if not dlog10:
             ndens = ndens / (np.log(10.0) * mtot)
 
-        gwb = gravwaves.gwb_ideal(fobs_gw, ndens, mtot, mrat, rz, dlog10=dlog10, sum=sum)
+        gwb = gravwaves.gwb_ideal(
+            fobs_gw, ndens, mtot, mrat, redz_init, dlog10=dlog10, sum=sum, redz_emit=redz_emit
+            )
 
         return gwb
 
@@ -200,17 +202,19 @@ class Simple_SAM:
         # NOTE: dlog10M performs MUCH better than dM
         mg = self.mass_gal[:, np.newaxis, np.newaxis]    #: this is primary galaxy stellar mass
         qg = self.mrat_gal[np.newaxis, :, np.newaxis]
-        redz = self.redz[np.newaxis, np.newaxis, :]
-        ndens = self.ndens_mbh(mg, qg, redz, dlog10=dlog10) / (MPC**3)
+        redz_init = self.redz[np.newaxis, np.newaxis, :]
+        ndens = self.ndens_mbh(mg, qg, redz_init, dlog10=dlog10) / (MPC**3)
 
         # convert from initial galaxy-merger redshift, to after galaxy merger-time
+        redz_emit = redz_init
         if redz_prime:
-            redz = self._zprime(mg, qg, redz)
-            print(f"{self} :: {utils.stats(redz)=}")
+            redz_emit = self._zprime(mg, qg, redz_init)
 
         mtot = self.mbh[:, :, np.newaxis]
         mrat = self.qbh[np.newaxis, :, np.newaxis]
-        gwb = gravwaves.gwb_ideal(fobs_gw, ndens, mtot, mrat, redz, dlog10=dlog10, sum=sum)
+        gwb = gravwaves.gwb_ideal(
+            fobs_gw, ndens, mtot, mrat, redz_init, dlog10=dlog10, sum=sum, redz_emit=redz_emit
+            )
         return gwb
 
     def _integrated_ndens_mbh(self):
