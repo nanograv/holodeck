@@ -854,9 +854,9 @@ class Semi_Analytic_Model:
             self._log.exception(err)
             raise AttributeError(err)
 
-        # inital redshift of galaxy merger, matching static_binary_density calculation
+        # initial redshift of galaxy merger, matching static_binary_density calculation
         redz_init = self.redz[np.newaxis, np.newaxis, :]
-        # emission redshift of binaries z', after galaxy merger and binary evolution
+        # emission redshift of binaries z', after galaxy-merger time delay, if a GMT instance is stored.
         # this is set to the initial redshift if no GMT instance is stored
         redz_emit = redz_init
         if redz_prime:
