@@ -630,7 +630,7 @@ def gwb_ideal(fobs_gw, ndens, mtot, mrat, redz, dlog10, sum=True, redz_emit=None
     integ = ndens * mc * rz
     integ[(redz_emit * np.ones_like(integ)) <= 0.0] = 0.0
 
-    arguments = [mtot, mrat, redz]  # integrate overi inital z, not emitted z
+    arguments = [mtot, mrat, redz]  # integrate over initial z, not emitted z
     if dlog10:
         arguments[0] = np.log10(arguments[0])
 
