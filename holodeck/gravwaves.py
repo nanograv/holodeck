@@ -616,19 +616,21 @@ def _gws_from_number_grid_integrated(edges, number, realize, sum=True):
     return hc
 
 
-def gwb_ideal(fobs_gw, ndens, mtot, mrat, redz, dlog10, sum=True):
+def gwb_ideal(fobs_gw, ndens, mtot, mrat, redz, dlog10, sum=True, redz_emit=None):
+
+    if redz_emit is None:
+        redz_emit = redz
 
     const = ((4.0 * np.pi) / (3 * SPLC**2))
     mc = utils.chirp_mass_mtmr(mtot, mrat)
     mc = np.power(NWTG * mc, 5.0/3.0)
-    rz = np.power(1 + redz, -1.0/3.0)
+    rz = np.power(1 + redz_emit, -1.0/3.0)
     fogw = np.power(np.pi * fobs_gw, -4.0/3.0)
 
     integ = ndens * mc * rz
-    redz = redz * np.ones_like(integ)
-    integ[redz <= 0.0] = 0.0
+    integ[(redz_emit * np.ones_like(integ)) <= 0.0] = 0.0
 
-    arguments = [mtot, mrat, redz]
+    arguments = [mtot, mrat, redz]  # integrate over inital z, not emitted z
     if dlog10:
         arguments[0] = np.log10(arguments[0])
 
