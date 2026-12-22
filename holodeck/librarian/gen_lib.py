@@ -100,6 +100,9 @@ def main():   # noqa : ignore complexity warning
     log.debug("Setting up log...")
     _setup_log(comm, args)
 
+    # run-time only option; saved configs (from `--resume`) may not contain it, so keep it here.
+    no_combine = getattr(args, 'no_combine', False)
+
     if comm.rank == 0:
 
         # get parameter-space class (created new, or load previous save when `args.resume`)
@@ -121,6 +124,7 @@ def main():   # noqa : ignore complexity warning
             log.warning(f"Loaded configuration save from {config_fname}")
             # `args.resume` may be set to `False` after loading from save; reset to True
             args.resume = True
+            args.no_combine = no_combine
         # Save parameter space and args/configuration to output directory
         else:
             space_fname = space.save(args.output)
@@ -232,7 +236,13 @@ def main():   # noqa : ignore complexity warning
     # Make sure all processes are done so that all files are ready for merging
     comm.barrier()
 
-    if (comm.rank == 0):
+    # NOTE: combining inside the MPI job is fragile: all other ranks sit in MPI finalize while rank 0
+    # combines, and Slurm's PMIx collective times out (~300s) and kills the whole step mid-combine.
+    # For large libraries use `--no-combine` and run `python -m holodeck.librarian.combine` serially.
+    if no_combine:
+        if comm.rank == 0:
+            log.warning("Skipping combination (`--no-combine`).  Run `holodeck.librarian.combine` separately.")
+    elif (comm.rank == 0):
         log.warning("Combining simulation files into single library file")
         holo.librarian.combine.sam_lib_combine(args.output, log, library=(not args.domain))
         log.info("Library combination completed.")
@@ -412,6 +422,8 @@ def _setup_argparse(*args, **kwargs):
                         help='resume production of a library by loading previous parameter-space from output directory')
     parser.add_argument('--recreate', action='store_true', default=False,
                         help='recreating existing simulation files')
+    parser.add_argument('--no-combine', action='store_true', default=False, dest='no_combine',
+                        help='do not combine simulation files at the end; run `holodeck.librarian.combine` separately (serially)')
     parser.add_argument('--plot', action='store_true', default=False,
                         help='produce plots for each simulation configuration')
     parser.add_argument('--seed', action='store', type=int, default=None,
