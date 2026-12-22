@@ -1044,7 +1044,7 @@ class PS_ClassicPlusBIO_Hard3Par_Uniform(_PS_ClassicPlusBIO_WithLims):
                                        holo.utils.get_nuin_min, self.DEFAULTS,
                                        mtot=self.mtot_for_nuin_lims, 
                                        mrat=self.mrat_for_nuin_lims),
-            PD_Uniform("hard_outer_time", 0.1, 11.0),
+            PD_Uniform("hard_outer_time", 0.1, 10.0),
         ]
 
         _Param_Space.__init__(
@@ -1100,6 +1100,46 @@ class PS_ClassicPlusBIO_Astro_Extended(_PS_ClassicPlusBIO_WithLims):
             log=log, nsamples=nsamples, sam_shape=sam_shape, seed=seed,
         )
 
+class PS_ClassicPlusBIO_Hard3Par_Astro_Extended(_PS_ClassicPlusBIO_WithLims):
+    """Classic 12D phenom 15yr param space with astro-informed priors & FixedOuterTime_InnerPL_SAM hardening.
+
+    Varies hardening params outer_time, r_gw_crit_9 and nu_inner. Uses base class _PS_ClassicPlusBIO_WithLims
+    that excludes unphysical hardening params (as defined in Blecha (2026)).
+    """
+    def __init__(self, log=None, nsamples=None, sam_shape=None, seed=None):
+
+        # NOTE: these values should match the ranges and shapes used in the SAM!
+        self.mtot_for_nuin_lims = holo.utils.default_sam_grid(var='mtot')
+        self.mrat_for_nuin_lims = holo.utils.default_sam_grid(var='mrat')
+
+        parameters = [
+            PD_2D_Uniform_Variable_Ymin("hard_r_gw_crit_9_log10", "hard_nu_inner",
+                                       0.778, 4.0, # [log10(Rg)] (lower bound 0.778 is rISCO=6Rg)
+                                       -4.0, +4.0, # largest allowed range of nu_inner
+                                       holo.utils.get_nuin_min, self.DEFAULTS,
+                                       mtot=self.mtot_for_nuin_lims, 
+                                       mrat=self.mrat_for_nuin_lims),
+            PD_Uniform("hard_outer_time", 0.1, 10.0),
+            # from `sam-parameters.ipynb` fits to [Tomczak+2014] with 4x stdev values
+            PD_Normal("gsmf_phi0_log10", -2.56, 0.4),
+            PD_Normal("gsmf_mchar0_log10", 10.9, 0.4),   # [log10(Msol)]
+            PD_Normal("gsmf_alpha0", -1.2, 0.2),
+
+            PD_Normal("gpf_zbeta", +0.8, 0.4),
+            PD_Normal("gpf_qgamma", +0.5, 0.3),
+
+            PD_Uniform("gmt_norm", 0.2, 5.0),    # [Gyr]
+            PD_Uniform("gmt_zbeta", -2.0, +0.0),
+
+            PD_Normal("mmb_mamp_log10", +8.6, 0.2),   # [log10(Msol)]
+            PD_Normal("mmb_plaw", +1.2, 0.2),
+            PD_Normal("mmb_scatter_dex", +0.32, 0.15),
+        ]
+        super().__init__(
+            parameters,
+            log=log, nsamples=nsamples, sam_shape=sam_shape, seed=seed,
+        )
+
 class PS_ClassicPlusBIO_Astro(_PS_ClassicPlusBIO_WithLims):
     """Classic 6D phenom 15yr param space with astro-informed priors & FixedOuterTime_InnerPL_SAM hardening.
 
@@ -1119,6 +1159,38 @@ class PS_ClassicPlusBIO_Astro(_PS_ClassicPlusBIO_WithLims):
                                        holo.utils.get_nuin_min, self.DEFAULTS,
                                        mtot=self.mtot_for_nuin_lims, 
                                        mrat=self.mrat_for_nuin_lims),
+            # from `sam-parameters.ipynb` fits to [Tomczak+2014] with 4x stdev values
+            PD_Normal("gsmf_phi0_log10", -2.56, 0.4),
+            PD_Normal("gsmf_mchar0_log10", 10.9, 0.4),   # [log10(Msol)]
+
+            PD_Normal("mmb_mamp_log10", +8.6, 0.2),   # [log10(Msol)]
+            PD_Normal("mmb_scatter_dex", +0.32, 0.15),
+        ]
+        super().__init__(
+            parameters,
+            log=log, nsamples=nsamples, sam_shape=sam_shape, seed=seed,
+        )
+
+class PS_ClassicPlusBIO_Hard3Par_Astro(_PS_ClassicPlusBIO_WithLims):
+    """Classic 6D phenom 15yr param space with astro-informed priors & FixedOuterTime_InnerPL_SAM hardening.
+
+    Varies hardening params outer_time, r_gw_crit_9 and nu_inner. Uses base class _PS_ClassicPlusBIO_WithLims
+    that excludes unphysical hardening params (as defined in Blecha (2026)).
+    """
+    def __init__(self, log=None, nsamples=None, sam_shape=None, seed=None):
+
+        # NOTE: these values should match the ranges and shapes used in the SAM!
+        self.mtot_for_nuin_lims = holo.utils.default_sam_grid(var='mtot')
+        self.mrat_for_nuin_lims = holo.utils.default_sam_grid(var='mrat')
+
+        parameters = [
+            PD_2D_Uniform_Variable_Ymin("hard_r_gw_crit_9_log10", "hard_nu_inner",
+                                       0.778, 4.0, # [log10(Rg)] (lower bound 0.778 is rISCO=6Rg)
+                                       -4.0, +4.0, # largest allowed range of nu_inner
+                                       holo.utils.get_nuin_min, self.DEFAULTS,
+                                       mtot=self.mtot_for_nuin_lims, 
+                                       mrat=self.mrat_for_nuin_lims),
+            PD_Uniform("hard_outer_time", 0.1, 10.0),
             # from `sam-parameters.ipynb` fits to [Tomczak+2014] with 4x stdev values
             PD_Normal("gsmf_phi0_log10", -2.56, 0.4),
             PD_Normal("gsmf_mchar0_log10", 10.9, 0.4),   # [log10(Msol)]
@@ -1278,7 +1350,7 @@ class PS_AstroStrongBIO_Hard(_PS_AstroStrongBIO):
                                        holo.utils.get_nuin_min, self.DEFAULTS,
                                        mtot=self.mtot_for_nuin_lims, 
                                        mrat=self.mrat_for_nuin_lims),
-            PD_Uniform("hard_outer_time", 0.1, 11.0),
+            PD_Uniform("hard_outer_time", 0.1, 10.0),
         ]
         _Param_Space.__init__(
             self,
@@ -1306,7 +1378,7 @@ class PS_AstroStrongBIO_Covariant_All(_PS_AstroStrongBIO):
                                        holo.utils.get_nuin_min, self.DEFAULTS,
                                        mtot=self.mtot_for_nuin_lims, 
                                        mrat=self.mrat_for_nuin_lims),
-            PD_Uniform("hard_outer_time", 0.1, 11.0),
+            PD_Uniform("hard_outer_time", 0.1, 10.0),
             # GSMF
             PD_MVNormal(GSMF_COV_NAMES, GSMF_COV_MEANS, np.array(GSMF_COV_MATRIX)),
             # GMR ## This could become covariant, but Kayhan will have to look harder at the papers
@@ -2024,7 +2096,9 @@ _param_spaces_dict = {
     "PS_ClassicPlusBIO_HardTauOut3_Uniform": PS_ClassicPlusBIO_HardTauOut3_Uniform,
     "PS_ClassicPlusBIO_Hard3Par_Uniform": PS_ClassicPlusBIO_Hard3Par_Uniform,     
     "PS_ClassicPlusBIO_Astro": PS_ClassicPlusBIO_Astro,
+    "PS_ClassicPlusBIO_Hard3Par_Astro": PS_ClassicPlusBIO_Hard3Par_Astro,
     "PS_ClassicPlusBIO_Astro_Extended": PS_ClassicPlusBIO_Astro_Extended,
+    "PS_ClassicPlusBIO_Hard3Par_Astro_Extended": PS_ClassicPlusBIO_Hard3Par_Astro_Extended,
     "PS_AstroStrongBIO_Hard": PS_AstroStrongBIO_Hard,
     "PS_AstroStrongBIO_Covariant_All": PS_AstroStrongBIO_Covariant_All,
     "PS_AstroStrongBIO_Hard_MMbulge_Covariant_GSMF": PS_AstroStrongBIO_Hard_MMbulge_Covariant_GSMF,
