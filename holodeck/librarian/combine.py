@@ -157,8 +157,12 @@ def sam_lib_combine(
 
     # Domain: Vary only one parameter at a time to explore the domain
     else:
-        err = f"Expected 'domain' but `param_samples`={param_samples} is not `None`!"
-        assert param_samples is None, err
+        # `main()` tries both library and domain; a standard library has `param_samples`, so there is
+        # no domain to combine.  Skip quietly (this used to raise an AssertionError after the library
+        # had already been written, giving a spurious traceback and nonzero exit status).
+        if param_samples is not None:
+            log.info(f"`library`={library} (domain) requested, but {path_output} is a library; skipping domain combine.")
+            return None
         ndim = pspace.nparameters
         # for 'domain' simulations, this is the number of samples in each dimension
         nsamp_dim = args.nsamples
