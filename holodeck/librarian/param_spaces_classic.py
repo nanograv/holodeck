@@ -153,6 +153,29 @@ class PS_Classic_Phenom_Astro_Extended(_PS_Classic_Phenom):
             log=log, nsamples=nsamples, sam_shape=sam_shape, seed=seed,
         )
 
+class PS_Classic_Phenom_Astro(_PS_Classic_Phenom):
+    """Classic 6D phenomenological parameter space with astro-informed priors used in 15yr analysis.
+
+    Previously called 'phenom-astro'.
+
+    """
+
+    def __init__(self, log=None, nsamples=None, sam_shape=None, seed=None):
+        parameters = [
+            PD_Uniform("hard_time", 0.1, 11.0),   # [Gyr]
+            PD_Uniform("hard_gamma_inner", -1.5, +0.5),
+
+            # from `sam-parameters.ipynb` fits to [Tomczak+2014] with 4x stdev values
+            PD_Normal("gsmf_phi0_log10", -2.56, 0.4),
+            PD_Normal("gsmf_mchar0_log10", 10.9, 0.4),   # [log10(Msol)]
+
+            PD_Normal("mmb_mamp_log10", +8.6, 0.2),   # [log10(Msol)]
+            PD_Normal("mmb_scatter_dex", +0.32, 0.15),
+        ]
+        super().__init__(
+            parameters,
+            log=log, nsamples=nsamples, sam_shape=sam_shape, seed=seed,
+        )
 
 class _PS_Classic_GWOnly(_Param_Space):
     """Base class for classic GW-Only parameter space used in 15yr analysis.
@@ -310,6 +333,7 @@ class PS_Classic_Test(_PS_Classic_Phenom):
 _param_spaces_dict = {
     "PS_Classic_Test": PS_Classic_Test,
     "PS_Classic_Phenom_Uniform": PS_Classic_Phenom_Uniform,    # PS_Uniform_09B
+    "PS_Classic_Phenom_Astro": PS_Classic_Phenom_Astro,
     "PS_Classic_Phenom_Astro_Extended": PS_Classic_Phenom_Astro_Extended,
     "PS_Classic_GWOnly_Uniform": PS_Classic_GWOnly_Uniform,
     "PS_Classic_GWOnly_Astro_Extended": PS_Classic_GWOnly_Astro_Extended,
